@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll, allRows } from '../lib/query';
 import { toLocalISODate, parseLocalDate, monthName, weekStartsOn } from '../lib/date';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -53,7 +54,7 @@ export function useAnalytics() {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [data, setData] = useState(null);
+  const [data, setData] = useKept(`${user?.id}:reports:${mode}:${periodStart}:${periodEnd}:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -287,7 +288,7 @@ export function useAnalytics() {
         displayCurrency: displayCur,
       });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [user, mode, year, month, periodStart, periodEnd, convert, settings.currency]);
+  }, [user, mode, year, month, periodStart, periodEnd, convert, settings.currency, setData]);
 
   useEffect(() => { load(); }, [load, tick]);
 

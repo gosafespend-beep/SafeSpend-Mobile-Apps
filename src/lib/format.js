@@ -48,7 +48,7 @@ export const SUPPORTED_CURRENCIES = [
   { code: 'USD', symbol: '$', name: 'US Dollar', country: 'United States' },
   { code: 'EUR', symbol: '€', name: 'Euro', country: 'European Union' },
   { code: 'GBP', symbol: '£', name: 'British Pound', country: 'United Kingdom' },
-  { code: 'KES', symbol: 'KSh', name: 'Kenyan Shilling', country: 'Kenya' },
+  { code: 'KES', symbol: 'Ksh', name: 'Kenyan Shilling', country: 'Kenya' },
   { code: 'NGN', symbol: '₦', name: 'Nigerian Naira', country: 'Nigeria' },
   { code: 'ZAR', symbol: 'R', name: 'South African Rand', country: 'South Africa' },
   { code: 'INR', symbol: '₹', name: 'Indian Rupee', country: 'India' },
@@ -76,6 +76,20 @@ let _hideBalances = false;
 export function setHideBalances(v) { _hideBalances = !!v; }
 export function balancesHidden() { return _hideBalances; }
 
+// Making a formatter is slow on Android, and a long list asks for hundreds.
+const _formatters = new Map();
+function currencyFormatter(currency, cents) {
+  const key = `${currency}${cents ? '' : '-whole'}`;
+  let f = _formatters.get(key);
+  if (!f) {
+    // With cents, Intl uses each currency's own minor units (USD 2, JPY 0).
+    const whole = cents ? {} : { minimumFractionDigits: 0, maximumFractionDigits: 0 };
+    f = new Intl.NumberFormat((CURRENCIES[currency] || CURRENCIES.USD).locale, { style: 'currency', currency, ...whole });
+    _formatters.set(key, f);
+  }
+  return f;
+}
+
 export function money(n, opts = {}) {
   const { cents = _defaultCents, sign = false, currency = 'USD', reveal = false } = opts;
   if (_hideBalances && !reveal) {
@@ -83,12 +97,7 @@ export function money(n, opts = {}) {
     const s = sign ? (n < 0 ? '-' : '+') : (n < 0 ? '-' : '');
     return `${s}${sym}••••`;
   }
-  const info = CURRENCIES[currency] || CURRENCIES.USD;
-  // When showing cents, let Intl use each currency's natural minor units
-  // (USD/EUR → 2, JPY/KRW → 0). For compact display, force whole numbers.
-  const fmtOpts = { style: 'currency', currency };
-  if (!cents) { fmtOpts.minimumFractionDigits = 0; fmtOpts.maximumFractionDigits = 0; }
-  const str = new Intl.NumberFormat(info.locale, fmtOpts).format(Math.abs(n));
+  const str = currencyFormatter(currency, cents).format(Math.abs(n));
   if (!sign) return n < 0 ? `-${str}` : str;
   return `${n < 0 ? '-' : '+'}${str}`;
 }
@@ -120,9 +129,8 @@ export function csvCell(value) {
 
 /** Just the currency symbol for a code, e.g. 'USD' -> '$', 'NGN' -> '₦'. */
 export function currencySymbol(currency = 'USD') {
-  const info = CURRENCIES[currency] || CURRENCIES.USD;
   try {
-    const parts = new Intl.NumberFormat(info.locale, { style: 'currency', currency, maximumFractionDigits: 0 }).formatToParts(0);
+    const parts = currencyFormatter(currency, false).formatToParts(0);
     return parts.find((p) => p.type === 'currency')?.value || '$';
   } catch {
     return '$';

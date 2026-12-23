@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { View, Text, Pressable, ScrollView, Animated, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, Pressable, ScrollView, Animated, Alert } from 'react-native';
+import { KeyboardRoom, useKeyboardHeight, useClearOfKeyboard } from '../components/KeyboardRoom';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { c, ff, num, alpha } from '../theme/tokens';
 import { Button, Icon, Badge } from '../components';
@@ -18,12 +19,20 @@ import { buildSeed, previewInputs } from '../lib/onboardingSeed';
 import { haptics } from '../lib/haptics';
 import { isNetworkError } from '../lib/query';
 import { track } from '../lib/analytics';
+import { useBackButton } from '../hooks/useBackButton';
+import { useAuth } from '../contexts/AuthContext';
 import {
   stepsFor, ACCOUNT_OPTIONS, FREQUENCY_OPTIONS, CHAPTERS, BILL_SUGGESTIONS, FIRST_EXPENSE_SUGGESTIONS,
 } from '../lib/onboardingSteps';
 
 const DAY = 86400000;
 const plusDays = (n) => toLocalISODate(new Date(Date.now() + n * DAY));
+
+/** The next time a day of the month comes round after today. */
+function nextDueOn(day, now = new Date()) {
+  const at = (offset) => toLocalISODate(new Date(now.getFullYear(), now.getMonth() + offset, Math.min(day, new Date(now.getFullYear(), now.getMonth() + offset + 1, 0).getDate())));
+  return at(0) > toLocalISODate(now) ? at(0) : at(1);
+}
 
 /** Likely next pay dates, so most people tap once instead of using a calendar. */
 function payDateChoices(frequency) {
@@ -53,6 +62,9 @@ function payDateChoices(frequency) {
  */
 export default function OnboardingScreen({ onComplete, topInset = 0, initialCurrency, intents = [], fromWelcome = false }) {
   const insets = useSafeAreaInsets();
+  const { signOut } = useAuth();
+  const typing = useKeyboardHeight() > 0;
+  const clear = useClearOfKeyboard();
   const [index, setIndex] = useState(0);
   const [currency, setCurrency] = useState(() => initialCurrency || guessCurrency(SUPPORTED_CURRENCIES.map((x) => x.code)));
   const [accountType, setAccountType] = useState('bank');
@@ -69,6 +81,16 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [refused, setRefused] = useState(false); // the server said no, rather than no connection
+
+  const goBack = () => {
+    if (saving) return;
+    if (index > 0) { setIndex(index - 1); return; }
+    Alert.alert('Use another account?', 'You’ll go back to the sign-in screen. You can finish setting up whenever you return.', [
+      { text: 'Stay here', style: 'cancel' },
+      { text: 'Sign out', onPress: signOut },
+    ]);
+  };
+  useBackButton(() => { goBack(); return true; });
 
   const steps = useMemo(() => stepsFor(fromWelcome), [fromWelcome]);
   const step = steps[index];
@@ -91,6 +113,9 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
   // number here is the number on the next screen.
   const reveal = computeAvailableToSpend(previewInputs(buildSeed({ userId: null, currency, answers: { ...answers, firstAmount: 0 } })));
   const hasNumber = reveal.status !== 'new';
+  // Say what happened to a bill that falls after this month, or it looks forgotten.
+  const laterBill = answers.billAmount > 0 && !reveal.lines.some((l) => l.key === 'bills' && l.amount !== 0)
+    ? `${billName.trim() || 'Your bill'}, ${m(answers.billAmount)}, is next due ${formatDate(nextDueOn(billDay))}. We start holding it back that month.` : null;
 
   const progressAnim = useAnimatedProgress(((index + 1) / steps.length) * 100);
 
@@ -204,9 +229,9 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
               maxFontSizeMultiplier={1.3}
               style={[num(700), { fontSize: 40, letterSpacing: -0.6, color: reveal.status === 'danger' ? c('expense') : c('primary') }]}
             />
-            <Badge variant={reveal.status === 'danger' ? 'expense' : reveal.status === 'caution' ? 'warning' : 'income'}>
+            <View style={{ flexDirection: 'row' }}><Badge variant={reveal.status === 'danger' ? 'expense' : reveal.status === 'caution' ? 'warning' : 'income'}>
               {reveal.status === 'danger' ? 'Short this month' : reveal.status === 'caution' ? 'Tight' : 'Comfortable'}
-            </Badge>
+            </Badge></View>
             <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>
               {reveal.availableToSpend > 0
                 ? `About ${m(reveal.dailySafe)} a day for the ${reveal.daysRemaining} days left this month.`
@@ -220,6 +245,7 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
                 </View>
               ))}
             </View>
+            {laterBill ? <Text style={{ fontSize: 13, lineHeight: 18, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>{laterBill}</Text> : null}
           </View>
         ) : (
           <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>
@@ -254,14 +280,12 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
   const sceneVariant = reveal.status === 'danger' ? 'steady' : reveal.status === 'caution' ? 'caution' : 'safe';
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c('bg'), paddingTop: topInset + 8, paddingBottom: insets.bottom + 12 }}>
+    <KeyboardRoom bottom={insets.bottom + 12} style={{ backgroundColor: c('bg'), paddingTop: topInset + 8 }}>
       <View style={{ paddingHorizontal: 20 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          {index > 0 ? (
-            <Pressable onPress={() => setIndex((i) => i - 1)} disabled={saving} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back" style={{ width: 36, height: 44, marginLeft: -8, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="chevronLeft" size={22} color={c('fg')} />
-            </Pressable>
-          ) : null}
+          <Pressable onPress={goBack} disabled={saving} hitSlop={8} accessibilityRole="button" accessibilityLabel={index > 0 ? 'Back' : 'Use another account'} style={{ width: 36, height: 44, marginLeft: -8, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="chevronLeft" size={22} color={c('fg')} />
+          </Pressable>
           <View
             accessible accessibilityRole="progressbar"
             accessibilityLabel={`Step ${index + 1} of ${steps.length}, ${CHAPTERS[step.chapter]}`}
@@ -275,7 +299,7 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
         </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20, paddingHorizontal: 20 }}>
+      <ScrollView {...clear} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20, paddingHorizontal: 20 }}>
         <Rise key={step.id} y={8}>
           <View style={{ marginTop: 4, marginBottom: 14 }}>
             <OnboardingScene stepId={step.id} variant={sceneVariant} height={128} />
@@ -292,11 +316,11 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
         </Rise>
       </ScrollView>
 
-      <View style={{ paddingTop: 12, paddingHorizontal: 20, gap: 8, borderTopWidth: 1, borderTopColor: alpha(c('border'), 0.6) }}>
+      <View style={{ paddingTop: 12, paddingBottom: typing ? 12 : 0, paddingHorizontal: 20, gap: 8, borderTopWidth: 1, borderTopColor: alpha(c('border'), 0.6) }}>
         {error ? <FieldHint error>{error}</FieldHint> : null}
         <Button block size="lg" variant={empty ? 'outline' : 'primary'} onPress={next} disabled={saving}>{error ? 'Try again' : nextLabel}</Button>
         {error && refused ? <Button block variant="ghost" onPress={() => finish(step.id, true)} disabled={saving}>Open SafeSpend without this</Button> : null}
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }

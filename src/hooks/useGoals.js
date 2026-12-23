@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll } from '../lib/query';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -25,7 +26,7 @@ export function useGoals() {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [data, setData] = useState(null);
+  const [data, setData] = useKept(`${user?.id}:goals:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const uid = user?.id;
@@ -65,7 +66,7 @@ export function useGoals() {
         totalTarget: goals.reduce((s, g) => s + g.target, 0),
       });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [uid, convert, settings.currency]);
+  }, [uid, convert, settings.currency, setData]);
 
   useEffect(() => { load(); }, [load, tick]);
 

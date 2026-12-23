@@ -85,7 +85,7 @@ export default function Scene({ name, height = 120, width, style }) {
   const put = ([x, y, bw, bh]) => ({ position: 'absolute', left: x * s, top: y * s, width: bw * s, height: bh * s });
   return (
     <Pressable onPress={() => { haptics.tap(); if (!reduced) { jump(); shut(); } }} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ width: width || w, height, alignItems: 'center' }, style]}>
-      <Animated.View style={[{ width: w, height, transformOrigin: 'bottom' }, look]}>
+      <Animated.View style={[{ width: w, height, transformOrigin: [w / 2, height, 0] }, look]}>
         {(balls || []).map((b, i) => {
           const start = i * 3;
           const move = (axis) => j.round.interpolate({ inputRange: STEPS, outputRange: STEPS.map((_, k) => (at(start + k, axis) - at(start, axis)) * s) });

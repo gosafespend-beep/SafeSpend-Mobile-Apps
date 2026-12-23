@@ -17,6 +17,8 @@ import { useAwake } from './useAwake';
  * opacity on the native driver, so a busy JS thread does not make it stutter.
  *
  * All positions are in the pixels of the original drawing, scaled by `s`.
+ * Joints are given as numbers: React Native cannot read a decimal in
+ * "57.33px" (it takes the 33), which throws the piece off the screen.
  */
 const TOP = 30;
 const FEET = 1200;
@@ -140,7 +142,7 @@ export default function Tally({ mood = 'safe', height = 120, win = false, watch 
     return (
       <Animated.Image
         key={name} source={source} accessible={false} fadeDuration={0} resizeMode="stretch"
-        style={[{ position: 'absolute', left: (x - LEFT) * s, top: (y - TOP) * s, width: w * s, height: h * s }, pivot && { transformOrigin: `${(pivot[0] - x) * s}px ${(pivot[1] - y) * s}px` }, moves]}
+        style={[{ position: 'absolute', left: (x - LEFT) * s, top: (y - TOP) * s, width: w * s, height: h * s }, pivot && { transformOrigin: [(pivot[0] - x) * s, (pivot[1] - y) * s, 0] }, moves]}
       />
     );
   };
@@ -148,10 +150,10 @@ export default function Tally({ mood = 'safe', height = 120, win = false, watch 
 
   return (
     <Pressable onPress={poke} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ width: WIDE * s, height }, style]}>
-      <Animated.View style={[fill, { transformOrigin: 'bottom' }, look.root]}>
+      <Animated.View style={[fill, { transformOrigin: [(WIDE * s) / 2, height, 0] }, look.root]}>
         {part('legL', skin.legL, look.legL, [552, 890])}
         {part('legR', skin.legR, look.legR, [702, 890])}
-        <Animated.View style={[fill, { transformOrigin: `${(HIP[0] - LEFT) * s}px ${(HIP[1] - TOP) * s}px` }, look.upper]}>
+        <Animated.View style={[fill, { transformOrigin: [(HIP[0] - LEFT) * s, (HIP[1] - TOP) * s, 0] }, look.upper]}>
           {part('armL', skin.armL, look.armL, SHOULDER.L)}
           {part('armR', skin.armR, look.armR, SHOULDER.R)}
           {part('white', PARTS.white)}

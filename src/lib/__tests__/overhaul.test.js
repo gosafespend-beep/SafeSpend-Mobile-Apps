@@ -17,7 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../supabase';
 import { parseAmount, parseRate, amountToInput, nextTypedAmount, round2 } from '../amount';
 import { formatDate, setDateFormat, setWeekStart, weekdayLabels, leadingBlanks, addMonthsISO, daysUntil, parseLocalDate, toLocalISODate } from '../date';
-import { billAppliesTo, dueDayIn, firstDueDate } from '../billSchedule';
+import { billAppliesTo, dueDayIn, firstDueDate, splitByDone } from '../billSchedule';
 import { computeAvailableToSpend, occurrencesLeftThisMonth } from '../available';
 import { assembleSafeToSpend, everydayPace } from '../safeToSpend';
 import { categoryBaselines, sameSpanLastMonth, monthsInRange } from '../trends';
@@ -299,5 +299,24 @@ describe('bill reminders', () => {
     const bills = [{ id: 'r', name: 'Rent', due_day: 28 }, { id: 'p', name: 'Phone', due_day: 5 }, { id: 'x', name: 'Off', due_day: 28, is_active: false }];
     const plan = billReminderPlan(bills, new Set(['r:2026:10']), now);
     expect(plan.map((p) => `${p.name} ${toLocalISODate(p.at)} ${p.at.getHours()}`)).toEqual(['Rent 2026-12-27 9', 'Phone 2026-12-04 9']);
+  });
+});
+
+describe('Upcoming: what still needs someone comes first', () => {
+  const items = [
+    { key: 'a', date: '2026-12-01', state: 'recorded' },
+    { key: 'b', date: '2026-12-15', state: 'recorded' },
+    { key: 'c', date: '2026-12-15', state: 'overdue' },
+    { key: 'd', date: '2026-12-23', state: 'paid' },
+    { key: 'e', date: '2026-12-28', state: 'due' },
+  ];
+  const keys = (groups) => groups.map(([date, list]) => `${date.slice(8)}:${list.map((i) => i.key).join('')}`);
+  test('late and coming days, then settled ones', () => {
+    const { days, behind } = splitByDone(items, '2026-12-23');
+    expect(keys(days)).toEqual(['15:c', '23:d', '28:e']);
+    expect(keys(behind)).toEqual(['01:a', '15:b']);
+  });
+  test('one chosen day stays whole', () => {
+    expect(keys(splitByDone(items.slice(1, 3), null).days)).toEqual(['15:bc']);
   });
 });

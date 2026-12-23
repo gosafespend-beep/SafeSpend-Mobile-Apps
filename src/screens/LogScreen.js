@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, Alert, RefreshControl } from 'react-native';
+import { View, Text, Pressable, ScrollView, Alert, AppState, RefreshControl } from 'react-native';
+import { useScrollToTop } from '@react-navigation/native';
 import { FlashList } from '@shopify/flash-list';
 import { Swipeable } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
@@ -19,7 +20,7 @@ import { ScreenSkeleton } from '../components/Skeleton';
 import { useSettings } from '../contexts/SettingsContext';
 import { usePeriod } from '../contexts/PeriodContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
-import { useToast } from '../contexts/ToastContext';
+import { useToast, UNDO_MS } from '../contexts/ToastContext';
 import TransactionEditSheet from '../sheets/TransactionEditSheet';
 import { bumpRefresh } from '../contexts/RefreshContext';
 import { FlowItem } from '../components/motion';
@@ -42,8 +43,26 @@ function RowAction({ icon, label, color, onPress }) {
   );
 }
 
+/**
+ * What a swipe uncovers. Every row has one and hardly any are ever seen, so the
+ * buttons are only made once a swipe starts; until then it just holds the space.
+ */
+const SwipeActions = React.forwardRef(function SwipeActions({ id, first, last, onEdit, onDelete }, ref) {
+  const [ready, setReady] = useState(null); // the id it was opened for; rows are reused
+  React.useImperativeHandle(ref, () => ({ prepare: () => setReady(id) }), [id]);
+  return (
+    <View style={{ width: ACTION_W * 2 + R.card, paddingLeft: R.card, backgroundColor: ready === id ? c('primary') : undefined, flexDirection: 'row', borderTopRightRadius: first ? R.card : 0, borderBottomRightRadius: last ? R.card : 0, overflow: 'hidden', marginLeft: -R.card }}>
+      {ready === id ? <RowAction icon="pencil" label="Edit" color={c('primary')} onPress={onEdit} /> : null}
+      {ready === id ? <RowAction icon="trash" label="Delete" color={c('expense')} onPress={onDelete} /> : null}
+    </View>
+  );
+});
+
 export default function LogScreen({ onOpenTxn, onSearch }) {
   const [filter, setFilter] = useState('All');
+  const list = useRef(null);
+  const toTop = useRef({ scrollToTop: () => list.current?.scrollToOffset({ offset: 0, animated: true }) });
+  useScrollToTop(toTop);
   const { days, error, reload, loaded, empty } = useTransactions(filter);
   const { mode, label: periodLabel, isCurrent } = usePeriod();
   const { requireWrite } = useEntitlement();
@@ -61,6 +80,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
   const seen = useRef({ list: null, ids: new Set() }); // what this list showed last, to tell new rows apart
   const pendingRef = useRef(new Map()); // id → { timer, txn }
   const rowRefs = useRef(new Map()); // id → Swipeable
+  const actionRefs = useRef(new Map());
 
   // Actually delete a soft-deleted row in the DB once its undo window closes.
   const commitDelete = useCallback(async (id) => {
@@ -79,13 +99,17 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     }
   }, []);
 
-  // Leaving the screen flushes pending deletes so "deleted" is never silently undone.
-  useEffect(() => () => {
-    for (const [id, entry] of pendingRef.current) {
-      clearTimeout(entry.timer);
-      entry.timer = null;
-      commitDelete(id);
-    }
+  // Leaving the screen, or the app, flushes pending deletes so "deleted" is
+  // never silently undone.
+  useEffect(() => {
+    const flush = () => {
+      for (const [id, entry] of [...pendingRef.current]) {
+        clearTimeout(entry.timer);
+        commitDelete(id);
+      }
+    };
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') flush(); });
+    return () => { sub.remove(); flush(); };
   }, [commitDelete]);
 
   const folded = (id) => {
@@ -97,7 +121,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     rowRefs.current.get(t.id)?.close();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setFoldingIds((prev) => new Set(prev).add(t.id));
-    const timer = setTimeout(() => commitDelete(t.id), 4000);
+    const timer = setTimeout(() => commitDelete(t.id), UNDO_MS + 400);
     pendingRef.current.set(t.id, { timer, txn: t });
     show(`${t.label} deleted`, {
       icon: 'trash',
@@ -162,7 +186,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     const t = item.txn;
     const income = t.type === 'income';
     const iconColor = t.color ? hsl(t.color) : income ? c('income') : c('fgMuted');
-    const subtitle = [t.cat !== t.label ? t.cat : null, t.time].filter(Boolean).join(' · ');
+    const subtitle = t.cat !== t.label ? t.cat : t.time;
     return (
       <View style={{ marginHorizontal: 14 }}>
         <FlowItem id={t.id} fresh={item.fresh} leaving={item.leaving} onGone={() => folded(t.id)}>
@@ -171,11 +195,13 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
             overshootRight={false}
             friction={2}
             rightThreshold={36}
+            onSwipeableOpenStartDrag={() => actionRefs.current.get(t.id)?.prepare()}
+            onSwipeableWillOpen={() => actionRefs.current.get(t.id)?.prepare()}
             renderRightActions={() => (
-              <View style={{ flexDirection: 'row', borderTopRightRadius: item.first ? R.card : 0, borderBottomRightRadius: item.last ? R.card : 0, overflow: 'hidden', marginLeft: -R.card }}>
-                <RowAction icon="pencil" label="Edit" color={c('primary')} onPress={() => openEdit(t)} />
-                <RowAction icon="trash" label="Delete" color={c('expense')} onPress={() => softDelete(t)} />
-              </View>
+              <SwipeActions
+                ref={(ref) => { if (ref) actionRefs.current.set(t.id, ref); else actionRefs.current.delete(t.id); }}
+                id={t.id} first={item.first} last={item.last} onEdit={() => openEdit(t)} onDelete={() => softDelete(t)}
+              />
             )}
           >
             <Pressable
@@ -264,7 +290,9 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
   } else {
     body = (
       <FlashList
+        ref={list}
         data={items}
+        drawDistance={600} // a hard flick outruns the default and shows bare background
         renderItem={renderItem}
         keyExtractor={(item) => item.key}
         getItemType={(item) => item.kind}

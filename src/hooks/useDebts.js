@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll } from '../lib/query';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -16,7 +17,7 @@ export function useDebts(method = 'avalanche') {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [rows, setRows] = useState(null);
+  const [rows, setRows] = useKept(`${user?.id}:debts:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const uid = user?.id;
@@ -43,7 +44,7 @@ export function useDebts(method = 'avalanche') {
         };
       }));
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [uid, convert, settings.currency]);
+  }, [uid, convert, settings.currency, setRows]);
 
   useEffect(() => { load(); }, [load, tick]);
 

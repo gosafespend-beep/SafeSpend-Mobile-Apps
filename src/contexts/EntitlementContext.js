@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Linking } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Purchases from 'react-native-purchases';
 import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
@@ -7,6 +8,8 @@ import {
   ENTITLEMENT_ID, isRevenueCatReady, isStoreConfigured, hasPremiumEntitlement,
   manageSubscriptionsUrl, STORE_NAME,
 } from '../lib/revenuecat';
+import { usablePlan } from '../lib/plan';
+import { netStatus, plainError } from '../lib/query';
 import { track } from '../lib/analytics';
 
 // Android-only: the Play package whose subscription row we deep-link to.
@@ -14,6 +17,11 @@ import { track } from '../lib/analytics';
 const ANDROID_PACKAGE_NAME = 'com.safespend.app';
 
 const EntitlementContext = createContext(null);
+
+/** The store's own messages are for developers ("error code 3, billing unavailable"). */
+const storeError = (e) => plainError(e?.message ? { message: e.message, code: e.code ?? 'store' } : e, {
+  other: `${STORE_NAME} couldn’t do that just now. You haven’t been charged. Please try again.`,
+});
 
 /**
  * The single entitlement source of truth for the whole app. Replaces the old
@@ -32,6 +40,11 @@ export function EntitlementProvider({ children }) {
   const [customerInfo, setCustomerInfo] = useState(null);  // RevenueCat / Play
   const [offerings, setOfferings] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [unanswered, setUnanswered] = useState(false);     // could not ask, and nothing kept
+  const uid = user?.id;
+  const forWhom = useRef(uid);
+  forWhom.current = uid;
+  const askAgain = useRef(false);
   const [paywall, setPaywall] = useState({ open: false, source: null });
 
   /*
@@ -45,28 +58,43 @@ export function EntitlementProvider({ children }) {
    * refreshed (fresh install, offline start, sign-in on a new device).
    */
   const loadSupabase = useCallback(async () => {
-    if (!user) { setSub(null); return; }
+    setUnanswered(false);
+    askAgain.current = false;
+    if (!uid) { setSub(null); return; }
+    // Start from the last confirmed answer: a failed check says nothing about
+    // whether someone has paid, and must never look like "no".
+    const key = `plan:${uid}`;
+    const kept = usablePlan(await AsyncStorage.getItem(key).then(JSON.parse).catch(() => null));
+    if (forWhom.current !== uid) return;
+    setSub(kept);
+    if (kept) setLoading(false);
     const { data, error } = await supabase.rpc('my_entitlement').maybeSingle();
+    if (forWhom.current !== uid) return;
     if (error) {
       console.warn('[entitlement] resolve failed:', error.message);
-      setSub(null);
+      askAgain.current = true;
+      setUnanswered(!kept);
       return;
     }
-    setSub(data || null);
-  }, [user]);
+    const plan = data || { is_premium: false };
+    setSub(plan);
+    AsyncStorage.setItem(key, JSON.stringify({ plan, at: Date.now() })).catch(() => {});
+  }, [uid]);
+
+  // Ask again as soon as a connection is back.
+  useEffect(() => netStatus.subscribe(() => {
+    if (!netStatus.get().offline && askAgain.current) loadSupabase().catch(() => {});
+  }), [loadSupabase]);
 
   const loadRevenueCat = useCallback(async () => {
     if (!isRevenueCatReady()) return;
-    try {
-      const [info, offs] = await Promise.all([
-        Purchases.getCustomerInfo(),
-        Purchases.getOfferings(),
-      ]);
-      setCustomerInfo(info);
-      setOfferings(offs);
-    } catch (e) {
-      if (__DEV__) console.warn('[entitlement] RC load:', e?.message);
-    }
+    // Apart, because without a connection the store still knows what was bought
+    // (it keeps a copy) while the prices cannot be read.
+    const quietly = (p) => p.catch((e) => { if (__DEV__) console.warn('[entitlement] RC load:', e?.message); });
+    await Promise.all([
+      quietly(Purchases.getCustomerInfo().then(setCustomerInfo)),
+      quietly(Purchases.getOfferings().then(setOfferings)),
+    ]);
   }, []);
 
   const load = useCallback(async () => {
@@ -98,6 +126,10 @@ export function EntitlementProvider({ children }) {
   const rcActive = hasPremiumEntitlement(customerInfo);
 
   const isPremium = rcActive || supaActive;
+  // Could not ask and nothing kept: let them carry on rather than show a paywall
+  // to someone who may well have paid. It is asked again once there is a
+  // connection, which saving anything needs too.
+  const canWrite = isPremium || (unanswered && !loading);
   const rcTrialing = !!entitlement && String(entitlement.periodType).toLowerCase().includes('trial');
   const isTrialing = supaTrialing || rcTrialing;
 
@@ -145,7 +177,7 @@ export function EntitlementProvider({ children }) {
       return { ok: false, pending: true };
     } catch (e) {
       if (e?.userCancelled) return { ok: false, cancelled: true };
-      return { ok: false, error: e?.message || 'Purchase failed.' };
+      return { ok: false, error: storeError(e) };
     }
   }, [packageFor, loadSupabase]);
 
@@ -156,7 +188,7 @@ export function EntitlementProvider({ children }) {
       setCustomerInfo(info);
       return { ok: hasPremiumEntitlement(info) };
     } catch (e) {
-      return { ok: false, error: e?.message || 'Could not restore purchases.' };
+      return { ok: false, error: storeError(e) };
     }
   }, []);
 
@@ -177,12 +209,12 @@ export function EntitlementProvider({ children }) {
         if (!reason && error?.context?.json) {
           try { reason = (await error.context.json())?.error; } catch { /* body already read or not JSON */ }
         }
-        return { ok: false, error: reason || error?.message };
+        return { ok: false, error: reason || plainError(error) };
       }
       await loadSupabase();
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, error: plainError(e) };
     }
   }, [rcActive, entitlement, loadSupabase]);
 
@@ -206,17 +238,25 @@ export function EntitlementProvider({ children }) {
   const dismissPaywall = useCallback(() => setPaywall({ open: false, source: null }), []);
 
   /** Run `action` if the user can write; otherwise open the paywall. */
+  const waiting = useRef(null);
   const requireWrite = useCallback((source, action) => {
-    if (isPremium) { action && action(); return true; }
+    if (canWrite) { action && action(); return true; }
+    if (loading) { waiting.current = [source, action]; return false; } // decide once we know
     presentPaywall(source);
     return false;
-  }, [isPremium, presentPaywall]);
+  }, [canWrite, loading, presentPaywall]);
+  useEffect(() => {
+    if (!waiting.current || (loading && !canWrite)) return;
+    const [source, action] = waiting.current;
+    waiting.current = null;
+    requireWrite(source, action);
+  }, [loading, canWrite, requireWrite]);
 
   const value = useMemo(() => ({
     loading,
     isPremium,
     isTrialing,
-    canWrite: isPremium,
+    canWrite,
     status: isPremium ? (isTrialing ? 'trialing' : 'active') : 'free',
     planType,
     planLabel,
@@ -233,7 +273,7 @@ export function EntitlementProvider({ children }) {
     dismissPaywall,
     requireWrite,
     paywall,
-  }), [loading, isPremium, isTrialing, planType, planLabel, currentPeriodEnd, prices, trialEligible, canPurchase, rcActive, subscribe, cancel, restore, load, presentPaywall, dismissPaywall, requireWrite, paywall]);
+  }), [loading, isPremium, canWrite, isTrialing, planType, planLabel, currentPeriodEnd, prices, trialEligible, canPurchase, rcActive, subscribe, cancel, restore, load, presentPaywall, dismissPaywall, requireWrite, paywall]);
 
   return <EntitlementContext.Provider value={value}>{children}</EntitlementContext.Provider>;
 }

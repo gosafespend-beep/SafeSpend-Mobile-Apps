@@ -7,7 +7,7 @@ const traverse = require('@babel/traverse').default;
  * There is no linter in this project, and a bundle builds happily with a name
  * that was never imported: it only fails when someone opens that screen.
  */
-const KNOWN = new Set('console fetch setTimeout clearTimeout setInterval clearInterval require process global Promise Date Math JSON Object Array String Number Boolean Set Map Error TypeError RegExp Intl URL URLSearchParams Uint8Array isNaN isFinite parseInt parseFloat undefined NaN Infinity __DEV__ encodeURIComponent decodeURIComponent requestAnimationFrame atob btoa Blob FormData'.split(' '));
+const KNOWN = new Set('console fetch setTimeout clearTimeout setInterval clearInterval require process global Promise Date Math JSON Object Array String Number Boolean Set Map Error TypeError RegExp Intl URL URLSearchParams Uint8Array isNaN isFinite parseInt parseFloat undefined NaN Infinity __DEV__ encodeURIComponent decodeURIComponent requestAnimationFrame atob btoa Blob FormData AbortController'.split(' '));
 const root = path.join(__dirname, '..', '..', '..');
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
   const full = path.join(dir, e.name);

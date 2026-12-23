@@ -8,7 +8,7 @@ import * as XLSX from 'xlsx';
 import { supabase } from './supabase';
 import { toLocalISODate } from './date';
 import { parseAmount } from './amount';
-import { queryAll, mustSucceed, allRows } from './query';
+import { queryAll, mustSucceed, allRows, isNetworkError } from './query';
 import { fetchRates, convert as convertFx, toUsd } from './fx';
 import { csvCell } from './format';
 import { loadRules, applyRules } from './merchantRules';
@@ -116,7 +116,7 @@ export async function importBackup(userId, data, mode = 'merge') {
     for (let i = 0; i < rows.length; i += 500) {
       const owned = rows.slice(i, i + 500).map((r) => ({ ...r, user_id: userId }));
       const { error } = await supabase.from(t).upsert(owned, { onConflict: 'id' });
-      if (error) throw new Error(`Stopped at ${t.replace(/_/g, ' ')}: ${error.message}. Your existing data was not deleted.`);
+      if (error) throw new Error(`${isNetworkError(error) ? 'The connection dropped' : 'Something went wrong'} while adding your ${t.replace(/_/g, ' ')}. Nothing you already had was deleted. Try again to finish.`);
     }
   }
   if (mode !== 'replace') return;
@@ -445,11 +445,10 @@ export async function parseReceipt({ imageBase64, mimeType = 'image/jpeg', categ
     body: { imageBase64, mimeType, categories, currency, country },
   });
   if (error) {
-    // Surface the function's JSON error message when present.
-    const msg = error.context ? await error.context.text?.().catch(() => null) : null;
-    throw new Error(msg || error.message || 'Could not read the receipt.');
+    if (isNetworkError(error)) throw error;
+    throw new Error('Reading receipts isn’t working just now. Please type it in, or try later.');
   }
-  if (data?.error) throw new Error(data.error);
+  if (data?.error) throw new Error('We couldn’t read this one. Try a clearer photo, or type it in.');
   return data.receipt;
 }
 

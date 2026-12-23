@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll, allRows, mustSucceed } from '../lib/query';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { usePeriod } from '../contexts/PeriodContext';
@@ -26,7 +27,7 @@ export function useBudget() {
   const { convert } = useFx();
   const rollover = !!settings.budgetRollover;
   const rolling = rollover && mode === 'month';
-  const [data, setData] = useState(null);
+  const [data, setData] = useKept(`${user?.id}:budget:${mode}:${start}:${end}:${rollover}:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -115,7 +116,7 @@ export function useBudget() {
       hasCategories: categories.length > 0, hasSpending: totalSpent > 0,
     });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [user, start, end, mode, settings.currency, convert, rollover, rolling]);
+  }, [user, start, end, mode, settings.currency, convert, rollover, rolling, setData]);
 
   useEffect(() => { load(); }, [load, tick]);
 

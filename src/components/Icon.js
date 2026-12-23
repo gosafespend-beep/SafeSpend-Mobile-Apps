@@ -113,20 +113,12 @@ export const ICONS = {
 };
 
 export default function Icon({ name, size = 20, color = '#fff', stroke = 2, style }) {
-  const raw = ICONS[name] || ICONS.tag;
-  const paths = raw.split('@@');
+  // Every part starts with its own absolute M, so they can be drawn as one shape:
+  // one native view instead of up to nine, which a long list feels.
+  const d = (ICONS[name] || ICONS.tag).replace(/@@/g, ' ');
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
-      {paths.map((d, i) => (
-        <Path
-          key={i}
-          d={d}
-          stroke={color}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ))}
+      <Path d={d} stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
 }

@@ -1,8 +1,11 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator } from 'react-native';
+import { KeyboardRoom, useKeyboardHeight } from '../components/KeyboardRoom';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { c, ff, R } from '../theme/tokens';
-import { Icon, Button } from '../components';
+import { Icon, Button, LinkButton } from '../components';
+import { coachChat } from '../lib/coachChat';
+import { richLines } from '../lib/richText';
 import Mascot from '../components/Mascot';
 import { isNetworkError } from '../lib/query';
 import { supabase } from '../lib/supabase';
@@ -23,6 +26,28 @@ const failure = (e) => {
   return 'The coach couldn’t answer just now. This is on our side. Please try again in a few minutes.';
 };
 
+/** An answer with its bold words and lists shown as such. */
+function Answer({ text, color }) {
+  const base = { fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color };
+  return (
+    <View accessible accessibilityLabel={richLines(text).map((l) => l.parts.map((p) => p.text).join('')).filter(Boolean).join('. ').replace(/([.!?:])\. /g, '$1 ')}>
+      {richLines(text).map((line, i) => {
+        if (line.kind === 'gap') return <View key={i} style={{ height: 8 }} />;
+        const words = line.parts.map((p, n) => (p.bold ? <Text key={n} style={{ fontFamily: ff.semi }}>{p.text}</Text> : p.text));
+        if (line.kind === 'bullet') {
+          return (
+            <View key={i} style={{ flexDirection: 'row', gap: 8, marginTop: 3 }}>
+              <Text style={[base, { color: c('primary'), minWidth: 12 }]}>{line.mark}</Text>
+              <Text style={[base, { flexShrink: 1 }]}>{words}</Text>
+            </View>
+          );
+        }
+        return <Text key={i} style={[base, line.kind === 'heading' && { fontFamily: ff.semi }]}>{words}</Text>;
+      })}
+    </View>
+  );
+}
+
 /** One chat bubble. Coach on the left (surface), user on the right (primary). */
 function Bubble({ role, text, soft }) {
   const isUser = role === 'user';
@@ -41,7 +66,9 @@ function Bubble({ role, text, soft }) {
           paddingVertical: 10,
         }}
       >
-        <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: isUser ? c('onPrimary') : (soft ? c('fgMuted') : c('fg')) }}>{text}</Text>
+        {isUser
+          ? <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: c('onPrimary') }}>{text}</Text>
+          : <Answer text={text} color={soft ? c('fgMuted') : c('fg')} />}
       </View>
     </View>
   );
@@ -68,9 +95,9 @@ export default function CoachScreen() {
   const { data: goalData } = useGoals();
   const { ordered: debts } = useDebts();
 
-  const [messages, setMessages] = useState([]);
+  const { messages, busy } = useSyncExternalStore(coachChat.subscribe, coachChat.get);
+  const typing = useKeyboardHeight() > 0;
   const [input, setInput] = useState('');
-  const [busy, setBusy] = useState(false);
   const scrollRef = useRef(null);
 
   useEffect(() => { track('coach_open'); }, []);
@@ -86,8 +113,7 @@ export default function CoachScreen() {
     haptics.impact();
     setInput('');
     // Asking again replaces the failed attempt instead of repeating it.
-    setMessages((m) => [...m.filter((x) => !x.soft && x.id !== retryOf), { id: `u${Date.now()}`, role: 'user', text: question }]);
-    setBusy(true);
+    const answer = coachChat.ask(question, { replacing: retryOf });
     track('coach_message', { len: question.length });
     const context = buildCoachContext(dash, {
       currency: settings.currency,
@@ -108,8 +134,7 @@ export default function CoachScreen() {
     } catch (e) {
       reply = { role: 'coach', text: failure(e), soft: true, question };
     }
-    setMessages((m) => [...m, { id: `c${Date.now()}`, ...reply }]);
-    setBusy(false);
+    answer(reply);
   }, [busy, dash, settings.currency, country, goalData, debts, messages]);
 
   if (!isPremium) return <CoachLocked onUpgrade={() => presentPaywall('coach')} />;
@@ -117,11 +142,7 @@ export default function CoachScreen() {
   const empty = messages.length === 0;
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={insets.top + 52}
-    >
+    <KeyboardRoom offset={insets.top + 52}>
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
@@ -151,6 +172,7 @@ export default function CoachScreen() {
           </View>
         ) : (
           <>
+            {!busy ? <View style={{ alignItems: 'center', marginBottom: 14 }}><LinkButton onPress={coachChat.clear} tone={c('fgMuted')}>Start a new chat</LinkButton></View> : null}
             {messages.map((m, i) => (
               <View key={m.id}>
                 <Bubble role={m.role} text={m.text} soft={m.soft} />
@@ -171,7 +193,7 @@ export default function CoachScreen() {
       </ScrollView>
 
       {/* Input bar */}
-      <View style={{ borderTopWidth: 1, borderTopColor: c('border'), backgroundColor: c('bg'), paddingHorizontal: 12, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 10) }}>
+      <View style={{ borderTopWidth: 1, borderTopColor: c('border'), backgroundColor: c('bg'), paddingHorizontal: 12, paddingTop: 10, paddingBottom: typing ? 10 : Math.max(insets.bottom, 10) }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
           <TextInput
             value={input}
@@ -199,6 +221,6 @@ export default function CoachScreen() {
           Answers can be wrong, and are not financial advice. Your question and a summary of your numbers go to an AI service.
         </Text>
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }

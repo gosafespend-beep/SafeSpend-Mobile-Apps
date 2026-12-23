@@ -16,6 +16,7 @@ import { useFx } from '../contexts/FxContext';
 import { toUsd } from '../lib/fx';
 import { enqueueInsert, isNetworkError } from '../lib/writeQueue';
 import { lookupRule, rememberRule } from '../lib/merchantRules';
+import { commonCategory } from '../lib/nlparse';
 import { parseAmount, amountToInput } from '../lib/amount';
 import { DEFAULT_CATEGORIES } from '../lib/categoryLook';
 import { todayISO } from '../lib/date';
@@ -49,10 +50,10 @@ export default function ImportMessageSheet({ open, onClose, onSaved, bottomInset
   const parseFrom = (raw) => {
     const d = parseTransactionSms(raw, { defaultCurrency: region?.currency || settings.currency });
     if (!d) return false;
-    setType(d.type); setAmount(amountToInput(d.amount)); setNote(d.note || ''); setCategory(''); setRead(d); setError(null);
+    setType(d.type); setAmount(amountToInput(d.amount)); setNote(d.note || ''); setCategory(''); setRead(d); setError(null); if (d.date) setDate(d.date);
     const match = accounts.find((a) => a.currency === d.currency);
     if (match) setAccountId(match.id);
-    if (d.type === 'expense') lookupRule(user?.id, d.note).then((known) => { if (known) setCategory((cur) => cur || known); });
+    if (d.type === 'expense') lookupRule(user?.id, d.note).then((own) => { const known = own || commonCategory(d.note); if (known && cats.some((x) => x.name === known)) setCategory((cur) => cur || known); });
     return true;
   };
 

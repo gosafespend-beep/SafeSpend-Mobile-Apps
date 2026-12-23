@@ -3,9 +3,13 @@ import { AppState } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import * as AppleAuthentication from 'expo-apple-authentication';
-import { supabase } from '../lib/supabase';
+import { supabase, savedSession, setSignedIn, forgetSession } from '../lib/supabase';
+import { isNetworkError } from '../lib/query';
+import { owesCode } from '../lib/session';
 import { configureRevenueCat, rcLogIn, rcLogOut } from '../lib/revenuecat';
 import { setUserContext } from '../lib/errorReporting';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { forgetAll } from '../lib/kept';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -51,26 +55,37 @@ export function AuthProvider({ children }) {
 
   const setMfaVerified = () => setMfaRequired(false);
 
+  const adopt = (s) => {
+    setSignedIn(!!s?.user);
+    setSession(s);
+    // Renewing a sign-in hands back an equal but new person; keeping the old
+    // one saves every screen from loading again for nothing.
+    setUser((was) => (was && s?.user && JSON.stringify(was) === JSON.stringify(s.user) ? was : s?.user ?? null));
+    setUserContext(s?.user ?? null);
+    if (s?.user) rcLogIn(s.user.id);
+    else { rcLogOut(); setMfaRequired(false); forgetAll(); AsyncStorage.removeItem('widget:safeToSpend').catch(() => {}); }
+  };
+
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      setUserContext(s?.user ?? null);
+      // The first event is empty when an expired sign-in could not be renewed,
+      // which without a connection is every time. Start-up below decides instead.
+      if (event === 'INITIAL_SESSION') return;
+      adopt(s);
       if (event === 'PASSWORD_RECOVERY') setRecovery(true);
-      if (s?.user) {
-        rcLogIn(s.user.id);
-        setTimeout(() => { checkMFARequired(); }, 0);
-      } else {
-        rcLogOut();
-        setMfaRequired(false);
-      }
+      if (s?.user) setTimeout(() => { checkMFARequired().catch(() => {}); }, 0);
     });
 
-    supabase.auth.getSession().then(async ({ data: { session: s } }) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      if (s?.user) { rcLogIn(s.user.id); await checkMFARequired(); }
+    // Open from the sign-in saved on the phone, at once and with or without a
+    // connection. Renewing it carries on behind; if the server refuses it, the
+    // SIGNED_OUT event above brings back the sign-in screen.
+    let live = true;
+    savedSession().then((s) => {
+      if (!live) return;
+      if (s) setMfaRequired(owesCode(s));
+      adopt(s);
       setLoading(false);
+      if (s) supabase.auth.getSession().catch(() => {});
     });
 
     // Handle deep links from email (password recovery / confirmation) by turning
@@ -86,7 +101,7 @@ export function AuthProvider({ children }) {
     Linking.getInitialURL().then(handleUrl);
     const linkSub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
 
-    return () => { subscription.unsubscribe(); linkSub.remove(); };
+    return () => { live = false; subscription.unsubscribe(); linkSub.remove(); };
   }, []);
 
   const signIn = async (email, password) => {
@@ -150,7 +165,13 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const signOut = async () => { await supabase.auth.signOut(); };
+  // This phone only. The default would also sign them out on the web and on
+  // every other device. Without a connection supabase-js refuses to sign out at
+  // all, so the phone lets go of the sign-in by itself.
+  const signOut = async () => {
+    const { error } = await supabase.auth.signOut({ scope: 'local' }).catch((e) => ({ error: e }));
+    if (error) { await forgetSession().catch(() => {}); adopt(null); }
+  };
 
   const resetPassword = async (email) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -191,7 +212,7 @@ export function AuthProvider({ children }) {
     const email = user?.email;
     if (!email) return { error: new Error('No email found for user') };
     const { error: signInError } = await supabase.auth.signInWithPassword({ email, password: currentPassword });
-    if (signInError) return { error: new Error('Current password is incorrect') };
+    if (signInError) return { error: isNetworkError(signInError) || !signInError.status ? new Error('You seem to be offline. Try again when you have a connection.') : new Error('Current password is incorrect') };
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     return { error };
   };
@@ -253,7 +274,7 @@ export function AuthProvider({ children }) {
       try { detail = (await error.context?.json())?.message || ''; } catch { /* not JSON */ }
       return { error: new Error(detail || error.message) };
     }
-    await supabase.auth.signOut();
+    await signOut();
     // A store subscription outlives the account -- Apple and Google bill it, so
     // we cannot cancel it here and the user has to be told, not reassured.
     return { error: null, warning: data?.store_subscription_active ? data.warning : null };

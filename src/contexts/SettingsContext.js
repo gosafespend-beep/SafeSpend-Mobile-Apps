@@ -6,6 +6,7 @@ import { useAuth } from './AuthContext';
 import { setDefaultCents, setHideBalances as applyHideBalances } from '../lib/format';
 import { setDateFormat, setWeekStart } from '../lib/date';
 import { applyThemeMode } from '../theme/tokens';
+import { guessDateFormat, dateFormatFrom } from '../lib/locale';
 
 // 'system' resolves to the device color scheme; anything else is taken literally.
 function resolveTheme(pref) {
@@ -13,10 +14,15 @@ function resolveTheme(pref) {
   return Appearance.getColorScheme() === 'light' ? 'light' : 'dark';
 }
 
+// The keyboard, the calendar and system questions follow the app, not the phone.
+function matchSystem(pref) {
+  try { Appearance.setColorScheme(pref === 'light' || pref === 'dark' ? pref : null); } catch { /* cosmetic */ }
+}
+
 const SettingsContext = createContext(undefined);
 
 const DEFAULTS = {
-  currency: 'USD', dateFormat: 'MM/DD/YYYY', theme: 'dark', showCents: true,
+  currency: 'USD', dateFormat: guessDateFormat(), theme: 'dark', showCents: true,
   startOfWeek: 'sunday',
   hideBalances: false, budgetRollover: false,
 };
@@ -41,6 +47,7 @@ export function SettingsProvider({ children }) {
     applyHideBalances(s.hideBalances);
     setDateFormat(s.dateFormat);
     setWeekStart(s.startOfWeek);
+    matchSystem(s.theme);
     applyThemeMode(resolveTheme(s.theme));
     setThemeVersion((v) => v + 1);
   }, []);
@@ -82,7 +89,7 @@ export function SettingsProvider({ children }) {
     const fromRow = (row) => ({
       ...DEFAULTS, ...local,
       currency: row.currency || 'USD',
-      dateFormat: row.date_format || 'MM/DD/YYYY',
+      dateFormat: dateFormatFrom(row.date_format),
       theme: row.theme || 'dark',
     });
     let saved = null;

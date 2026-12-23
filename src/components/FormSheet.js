@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Alert, View, Text, Pressable, Modal, ScrollView, KeyboardAvoidingView, Platform, TextInput, Animated } from 'react-native';
+import { Alert, View, Text, Pressable, Modal, ScrollView, Platform, TextInput, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
-import { c, ff, num, R, shadow } from '../theme/tokens';
+import { c, ff, num, R, shadow, CLEAR } from '../theme/tokens';
 import { Button, Icon } from './index';
 import { useSheetDrag } from './useSheetDrag';
+import { KeyboardRoom, OnScreen, useAutoFocus, useKeyboardHeight, useClearOfKeyboard } from './KeyboardRoom';
 import { FormDirtyContext, useMarkDirty } from './formDirty';
 import { useEntitlement } from '../contexts/EntitlementContext';
 import { toLocalISODate, parseLocalDate, formatDate } from '../lib/date';
@@ -52,8 +53,16 @@ export function useDiscardGuard(open, onClose, resetKey) {
  */
 export function FormSheet({ open, onClose, title, children, onSave, saving, saveLabel = 'Save', saveVariant = 'primary', bottomInset = 0, feature = 'edit', error, footer, resetKey, free = false }) {
   const insets = useSafeAreaInsets();
-  const { markDirty, isDirty, requestClose } = useDiscardGuard(open, onClose, resetKey);
+  const { markDirty, isDirty, requestClose: askToClose } = useDiscardGuard(open, onClose, resetKey);
+  // While it saves there is nothing to discard; it closes by itself in a moment.
+  const busy = useRef(false);
+  busy.current = !!saving;
+  const requestClose = useCallback(() => { if (!busy.current) askToClose(); }, [askToClose]);
   const { translateY, panHandlers } = useSheetDrag(requestClose, isDirty);
+  const keyboard = useKeyboardHeight();
+  const clear = useClearOfKeyboard();
+  const [shown, setShown] = useState(false);
+  useEffect(() => { if (!open) setShown(false); }, [open]);
   const { canWrite: paid, presentPaywall } = useEntitlement();
   // `free` is for the account itself: password, sign-in, currency. Nobody should
   // have to subscribe to keep their account safe.
@@ -72,10 +81,11 @@ export function FormSheet({ open, onClose, title, children, onSave, saving, save
     if (onSave) onSave();
   };
   return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={requestClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end' }}>
+    <Modal visible={open} transparent animationType="slide" onRequestClose={requestClose} onShow={() => setShown(true)} statusBarTranslucent navigationBarTranslucent>
+      <OnScreen.Provider value={shown}>
+      <KeyboardRoom style={{ justifyContent: 'flex-end' }}>
         <Pressable onPress={requestClose} accessibilityRole="button" accessibilityLabel="Close" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)' }} />
-        <Animated.View accessibilityViewIsModal style={{ transform: [{ translateY }], backgroundColor: c('surfaceElevated'), borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 12, paddingHorizontal: 18, paddingBottom: 16 + Math.max(bottomInset, insets.bottom), maxHeight: '90%', ...shadow(3) }}>
+        <Animated.View accessibilityViewIsModal style={{ transform: [{ translateY }], backgroundColor: c('surfaceElevated'), borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 12, paddingHorizontal: 18, paddingBottom: 16 + (keyboard ? 0 : Math.max(bottomInset, insets.bottom)), maxHeight: '90%', ...shadow(3) }}>
           {/* Handle + header are the drag-to-dismiss zone (content scrolls below). */}
           <View {...panHandlers}>
             <View style={{ width: 38, height: 4, borderRadius: 9999, backgroundColor: c('fgMuted'), opacity: 0.4, alignSelf: 'center', marginTop: 4, marginBottom: 8 }} />
@@ -87,7 +97,9 @@ export function FormSheet({ open, onClose, title, children, onSave, saving, save
             </View>
           </View>
           <FormDirtyContext.Provider value={markDirty}>
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 16, paddingBottom: 16 }}>
+            {/* The spare 2 keep the right border of a text box, which rounds up a
+                pixel on some screens and was cut off by the scroller's edge. */}
+            <ScrollView {...clear} style={{ marginHorizontal: -2 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 16, paddingBottom: 16, paddingHorizontal: 2 }}>
               {children}
             </ScrollView>
           </FormDirtyContext.Provider>
@@ -99,7 +111,8 @@ export function FormSheet({ open, onClose, title, children, onSave, saving, save
           ) : null}
           {footer}
         </Animated.View>
-      </KeyboardAvoidingView>
+      </KeyboardRoom>
+      </OnScreen.Provider>
     </Modal>
   );
 }
@@ -107,6 +120,7 @@ export function FormSheet({ open, onClose, title, children, onSave, saving, save
 /** Labelled amount input. `symbol` is the currency the amount is really in. */
 export function AmountField({ value, onChange, label = 'Amount', symbol = '$', autoFocus, hint, error }) {
   const markDirty = useMarkDirty();
+  const focus = useAutoFocus(autoFocus);
   return (
     <View>
       <FieldLabel>{label}</FieldLabel>
@@ -118,7 +132,7 @@ export function AmountField({ value, onChange, label = 'Amount', symbol = '$', a
           placeholder="0"
           placeholderTextColor={c('fgMuted')}
           keyboardType="decimal-pad"
-          autoFocus={autoFocus}
+          {...focus}
           accessibilityLabel={`${label}, ${symbol}`}
           maxFontSizeMultiplier={1.4}
           style={[num(700), { flex: 1, minWidth: 0, fontSize: 22, color: c('fg'), padding: 0, letterSpacing: -0.24 }]}
@@ -216,7 +230,7 @@ export function SegmentField({ label, options, value, onChange }) {
               onPress={() => { if (!active) markDirty(); onChange(o.value); }}
               accessibilityRole="radio"
               accessibilityState={{ checked: active }}
-              style={[{ flexGrow: 1, minHeight: 40, paddingHorizontal: 10, borderRadius: 9, alignItems: 'center', justifyContent: 'center' }, active && { backgroundColor: c('surface'), ...shadow(1) }]}
+              style={[{ flexGrow: 1, minHeight: 40, paddingHorizontal: 10, borderRadius: 9, backgroundColor: CLEAR, alignItems: 'center', justifyContent: 'center' }, active && { backgroundColor: c('surface'), ...shadow(1) }]}
             >
               <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 13, fontFamily: ff.semi, color: active ? c('fg') : c('fgMuted') }}>{o.label}</Text>
             </Pressable>

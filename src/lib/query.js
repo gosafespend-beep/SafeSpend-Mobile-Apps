@@ -28,6 +28,21 @@ export function isNetworkError(e) {
   );
 }
 
+/** An Error whose message we wrote ourselves, as a sentence for a person. */
+const isOurs = (e) => e instanceof Error && e.name === 'Error' && !!e.message && !e.code && e.status === undefined && e.details === undefined;
+
+/**
+ * What to show when something failed: our own sentence if there is one, never
+ * the server's wording ("new row violates row-level security…").
+ */
+export function plainError(e, {
+  offline = 'No connection. Check it and try again.',
+  other = 'Something went wrong on our side. Please try again.',
+} = {}) {
+  if (isNetworkError(e)) return offline;
+  return isOurs(e) ? e.message : other;
+}
+
 let state = { offline: false };
 let running = 0;
 let failures = 0;
@@ -48,7 +63,7 @@ export const netStatus = {
 const toError = (e) => {
   if (e instanceof Error) return e;
   const err = new Error(e?.message || 'Request failed');
-  err.code = e?.code;
+  err.code = e?.code || 'server';
   return err;
 };
 

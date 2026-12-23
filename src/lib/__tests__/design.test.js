@@ -75,6 +75,11 @@ describe('wording', () => {
   });
 });
 
+describe('Tally', () => {
+  // React Native reads "57.33px" as 33, which throws the piece off the screen.
+  test('joints are numbers, not text', () => expect(hits(/transformOrigin:\s*['"`][^,}]*/g)).toEqual([]));
+});
+
 describe('white text', () => {
   test('text and icons on a coloured fill use onPrimary', () => {
     const allowed = /Icon\.js|index\.js|FormSheet\.js|ProfileScreen\.js/; // icon default, toggle knob, colour swatches, photo overlay

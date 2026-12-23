@@ -22,7 +22,7 @@ export function generateInsights(d) {
 
   categories.filter((k) => k.budget > 0).forEach((k) => {
     const pct = Math.round((k.total / k.budget) * 100);
-    if (k.total > k.budget) add('warning', `${k.name} is over budget`, `You have used ${pct}% of this month’s limit.`);
+    if (k.total > k.budget) add('warning', `${k.name} is over budget`, pct > 100 ? `You have used ${pct}% of this month’s limit.` : 'Only just past this month’s limit.');
     else if (k.total === k.budget) return; // a fixed cost paid in full is not news
     else if (pct > 80) add('info', `${k.name} is close to its limit`, `You have used ${pct}% of it.`);
   });

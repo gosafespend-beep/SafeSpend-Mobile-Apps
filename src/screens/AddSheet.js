@@ -20,7 +20,7 @@ import { DEFAULT_CATEGORIES } from '../lib/categoryLook';
 import { supabase } from '../lib/supabase';
 import { parseReceipt, uploadReceipt } from '../lib/dataManagement';
 import { rememberRule, lookupRule } from '../lib/merchantRules';
-import { parseNaturalLanguage } from '../lib/nlparse';
+import { parseNaturalLanguage, commonCategory } from '../lib/nlparse';
 import { addStandardCategories } from '../lib/onboardingSeed';
 import { advanceDate } from '../lib/recurring';
 import { enqueueInsert, isNetworkError } from '../lib/writeQueue';
@@ -96,7 +96,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
     if (!open || type !== 'expense' || note.trim().length < 2 || (category && !guessed)) return undefined;
     let live = true;
     const t = setTimeout(async () => {
-      const known = await lookupRule(user?.id, note);
+      const known = (await lookupRule(user?.id, note)) || commonCategory(note);
       if (!live) return;
       if (known && cats.some((x) => x.name === known)) { setCategory(known); setGuessed(true); }
       else if (guessed) { setCategory(''); setGuessed(false); }
@@ -106,10 +106,11 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
 
   const applyQuick = () => {
     const parsed = parseNaturalLanguage(quick);
-    if (!parsed) { setQuickError('Include an amount, for example “coffee 4.50”.'); return; }
+    if (!parsed) { setQuickError('Include an amount, for example “coffee 4.50 yesterday”.'); return; }
     if (parsed.type !== type) changeType(parsed.type);
     setAmount(amountToInput(parsed.amount));
     setNote(parsed.note || '');
+    if (parsed.date) setDate(parsed.date);
     setQuick(''); setQuickError(null); setPanel(null);
   };
 
@@ -152,7 +153,14 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
 
   const value = parseAmount(amount);
   const splitLeft = splits ? round2(value - splits.reduce((s, r) => s + parseAmount(r.amount), 0)) : 0;
-  const setSplit = (i, patch) => setSplits(splits.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const splitDone = splitLeft === 0 && !!splits?.every((s) => parseAmount(s.amount) > 0);
+  // With two parts, what one does not take is the other's.
+  const setSplit = (i, patch) => setSplits(splits.map((s, j) => {
+    if (j === i) return { ...s, ...patch };
+    if (splits.length !== 2 || patch.amount === undefined || !(value > 0)) return s;
+    const rest = round2(value - parseAmount(patch.amount));
+    return { ...s, amount: rest > 0 && rest < value ? amountToInput(rest) : '' };
+  }));
 
   const save = async (another) => {
     if (value <= 0) { setError('Enter an amount above 0.'); return; }
@@ -228,7 +236,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
       ) : null}
       {panel === 'text' ? (
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
-          <View style={{ flex: 1 }}><Input placeholder="coffee 4.50" value={quick} onChange={(t) => { setQuick(t); setQuickError(null); }} error={quickError} autoFocus /></View>
+          <View style={{ flex: 1 }}><Input placeholder="coffee 4.50 yesterday" value={quick} onChange={(t) => { setQuick(t); setQuickError(null); }} error={quickError} autoFocus /></View>
           <Button variant="secondary" onPress={applyQuick} disabled={!quick.trim()}>Fill in</Button>
         </View>
       ) : null}
@@ -247,7 +255,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
         <View style={{ gap: 14 }}>
           <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             <FieldLabel>Split between categories</FieldLabel>
-            <Text style={[num(600), { fontSize: 13, color: splitLeft === 0 ? c('income') : c('warning') }]}>{splitLeft === 0 ? 'Adds up' : `${money(Math.abs(splitLeft), { currency, reveal: true })} ${splitLeft > 0 ? 'left' : 'over'}`}</Text>
+            <Text style={{ fontSize: 13, fontFamily: ff.semi, color: splitDone ? c('income') : c('warning') }}>{splitDone ? 'Adds up' : splitLeft === 0 ? 'Fill in each part' : `${money(Math.abs(splitLeft), { currency, reveal: true })} ${splitLeft > 0 ? 'left' : 'over'}`}</Text>
           </View>
           {splits.map((s, i) => (
             <SplitRow key={i} index={i} split={s} sym={sym} cats={cats} onChange={(p) => setSplit(i, p)} onRemove={splits.length > 2 ? () => setSplits(splits.filter((_, j) => j !== i)) : null} />
@@ -267,7 +275,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
       {accounts.length > 1 ? <AccountField accounts={accounts} value={accountId} onChange={setAccountId} /> : null}
       <DateField label="Date" value={date} onChange={setDate} />
       {type === 'expense' ? (
-        <OptionToggle label="Split it" hint="Put parts of it in different categories" on={!!splits} onPress={() => setSplits(splits ? null : [{ category, amount }, { category: '', amount: '' }])} />
+        <OptionToggle label="Split it" hint="Put parts of it in different categories" on={!!splits} onPress={() => setSplits(splits ? null : [{ category, amount: '' }, { category: '', amount: '' }])} />
       ) : null}
       <OptionToggle label="Repeat every month" hint={recurring ? `Recorded for you again on ${formatDate(advanceDate(date, 'monthly'), 'medium')}` : 'We record it for you from next month'} on={recurring} onPress={() => setRecurring(!recurring)} />
 

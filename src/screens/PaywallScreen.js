@@ -250,7 +250,7 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
           {
             id: 'monthly',
             name: 'Monthly',
-            big: `${monthlyStr}/mo`,
+            big: `${monthlyStr}/month`,
             small: math.monthlyYear ? `${math.monthlyYear} over a year` : null,
             badge: null,
             chip: trialOnAnnual ? 'No free trial' : null,

@@ -38,6 +38,8 @@
       "versionCode": 46,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundImage": "./assets/adaptive-back.png",
+        "monochromeImage": "./assets/adaptive-mono.png",
         "backgroundColor": "#0a0d12"
       },
       "blockedPermissions": [
@@ -50,7 +52,11 @@
         "android.permission.USE_FINGERPRINT"
       ]
     },
+    "androidNavigationBar": {
+      "enforceContrast": false
+    },
     "plugins": [
+      "./plugins/withSafeSpendAndroid",
       "expo-secure-store",
       "expo-system-ui",
       "expo-apple-authentication",
@@ -64,6 +70,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/notification-icon.png",
           "color": "#1DB584"
         }
       ],

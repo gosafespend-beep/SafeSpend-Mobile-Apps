@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, Image, ScrollView, Linking, Platform, KeyboardAvoidingView } from 'react-native';
+import { View, Text, Image, ScrollView, Linking, Platform } from 'react-native';
+import { KeyboardRoom, useKeyboardHeight } from '../components/KeyboardRoom';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -9,6 +10,7 @@ import { Segmented } from '../components/Segmented';
 import { MIN_PASSWORD, passwordStrength, authErrorText } from '../lib/authText';
 import { useAuth } from '../contexts/AuthContext';
 import { track } from '../lib/analytics';
+import { useBackButton } from '../hooks/useBackButton';
 
 const logo = require('../../assets/gosafespend-icon-transparent.png');
 const TERMS_URL = 'https://gosafespend.com/terms-of-service';
@@ -41,6 +43,7 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
   const strength = passwordStrength(password);
   const signup = mode === 'signup';
   const switchMode = (next) => { setMode(next); setError(''); setNotice(''); };
+  useBackButton(() => { if (!signup) return false; switchMode('signin'); return true; });
 
   const handleEmail = async () => {
     setError(''); setNotice('');
@@ -105,11 +108,14 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
     else setNotice('If there is an account with this email, a link to set a new password is on its way.');
   };
 
+  const typing = useKeyboardHeight() > 0;
+
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c('bg') }}>
+    <KeyboardRoom style={{ backgroundColor: c('bg') }}>
     <ScrollView contentContainerStyle={{ paddingTop: topInset + 32, paddingHorizontal: 24, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
       <View style={{ alignItems: 'center', marginBottom: 24 }}>
-        <Image source={logo} accessibilityLabel="SafeSpend" style={{ width: 72, height: 72, marginBottom: 14 }} resizeMode="contain" />
+        {/* Out of the way while typing, so the button below stays in reach. */}
+        {typing ? null : <Image source={logo} accessibilityLabel="SafeSpend" style={{ width: 72, height: 72, marginBottom: 14 }} resizeMode="contain" />}
         <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, letterSpacing: -0.3, color: c('fg') }}>{signup ? 'Create your account' : 'Welcome back'}</Text>
       </View>
 
@@ -178,6 +184,6 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
 
       {onBackToWelcome ? <View style={{ marginTop: 18, alignItems: 'center' }}><LinkButton onPress={onBackToWelcome} tone={c('fgMuted')}>Back to the start</LinkButton></View> : null}
     </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }

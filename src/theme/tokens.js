@@ -41,9 +41,9 @@ export const TOK_DARK = {
   input:            '222 24% 13%',
   fg:               '210 40% 98%', // primary text
   fgMuted:          '215 20% 68%', // secondary text
-  border:           '222 20% 16%',
+  border:           '222 18% 21%', // must also show on a sheet (15%)
   borderSubtle:     '222 20% 12%',
-  swatchIdle:       '222 18% 32%', // unselected icon tile, under a white icon
+  swatchIdle:       '222 18% 32%', // unselected icon tile or switch, under white
 };
 
 export const TOK_LIGHT = {
@@ -116,6 +116,13 @@ export function hsl(t, a) {
   const [h, s, l] = parseTriplet(t);
   return a === undefined ? `hsl(${h}, ${s}%, ${l}%)` : `hsla(${h}, ${s}%, ${l}%, ${a})`;
 }
+
+/*
+ * As good as invisible, but a real colour. On Android a view that starts with no
+ * background and gains one later loses its round corners, so views that can be
+ * selected start with this. (Fully transparent counts as none.)
+ */
+export const CLEAR = 'rgba(127,127,127,0.004)';
 
 /* Universal alpha helper — accepts hex, hsl()/hsla() strings, or "H S% L%". */
 export function alpha(color, a) {

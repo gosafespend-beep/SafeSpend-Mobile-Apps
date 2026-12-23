@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll, queryOne, mustSucceed } from '../lib/query';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh, bumpRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -30,7 +31,7 @@ export function useBills(yearArg, monthArg) {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert, hasRate } = useFx();
-  const [data, setData] = useState(null);
+  const [data, setData] = useKept(`${user?.id}:bills:${yearArg}:${monthArg}:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const uid = user?.id;
@@ -79,7 +80,7 @@ export function useBills(yearArg, monthArg) {
         activeCount: (billRes.data || []).length,
       });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [uid, convert, settings.currency, yearArg, monthArg]);
+  }, [uid, convert, settings.currency, yearArg, monthArg, setData]);
 
   useEffect(() => { load(); }, [load, tick]);
 
