@@ -11,6 +11,7 @@ import { usePeriod } from '../contexts/PeriodContext';
 import { computeBalances } from '../lib/balances';
 import { countableDebts, netWorthHistory } from '../lib/netWorth';
 import { billAppliesTo, dueDayIn } from '../lib/billSchedule';
+import { isBillCopy } from '../lib/recurring';
 import { monthsInRange } from '../lib/trends';
 import { categoryNamer } from '../lib/txnRows';
 import { categoryLook } from '../lib/categoryLook';
@@ -82,7 +83,7 @@ export function useAnalytics() {
         supabase.from('goal_contributions').select('amount, date, goal_id').eq('user_id', uid).gte('date', iso(trend[0])),
         supabase.from('bills').select('id, name, amount, currency, due_day, created_at').eq('user_id', uid).eq('is_active', true),
         supabase.from('bill_statuses').select('bill_id, is_paid').eq('user_id', uid).eq('month', now.getMonth()).eq('year', now.getFullYear()),
-        supabase.from('recurring_transactions').select('type, amount, next_due, frequency, is_active, account_id').eq('user_id', uid),
+        supabase.from('recurring_transactions').select('type, amount, description, next_due, frequency, is_active, account_id').eq('user_id', uid),
         supabase.from('assets').select('value, currency').eq('user_id', uid),
         supabase.from('liabilities').select('value, currency').eq('user_id', uid),
       ]);
@@ -244,7 +245,7 @@ export function useAnalytics() {
       // Recurring rows are denominated in their account, bills in their own
       // `currency` column; both land in the same recurringNet as each other.
       const perMonth = (r) => cvt(r.amount, r.account_id) * (PER_MONTH[r.frequency] || 1);
-      const activeRec = (recurRes.data || []).filter((r) => r.is_active !== false);
+      const activeRec = (recurRes.data || []).filter((r) => r.is_active !== false && !isBillCopy(r));
       const monthlyIncome = activeRec.filter((r) => r.type === 'income').reduce((s, r) => s + perMonth(r), 0);
       const monthlyRecExpense = activeRec.filter((r) => r.type === 'expense').reduce((s, r) => s + perMonth(r), 0);
       const monthlyBills = (billRes.data || []).reduce((s2, b) => s2 + rowCvt(b.amount, b.currency), 0);

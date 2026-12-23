@@ -7,6 +7,7 @@ import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
 import { occurrencesLeftThisMonth } from '../lib/available';
+import { isBillCopy } from '../lib/recurring';
 import { findSubscriptions } from '../lib/subscriptions';
 import { expenseRow, incomeRow } from '../lib/txnRows';
 import { useBills } from './useBills';
@@ -64,7 +65,8 @@ export function useUpcoming(year, month) {
 
   const bills = billState.data && billState.data.year === year && billState.data.month === month ? billState.data : null;
   const ready = !!bills && ruleState.loaded && extra?.key === key;
-  const { rows } = ruleState;
+  // The bill is already in the list, so a repeating copy of it is not another payment.
+  const rows = useMemo(() => ruleState.rows.filter((r) => !isBillCopy(r)), [ruleState.rows]);
 
   const data = useMemo(() => {
     if (!ready) return null;

@@ -7,6 +7,7 @@ import { supabase } from './supabase';
 import { toLocalISODate, daysUntil } from './date';
 import { computeBalances } from './balances';
 import { computeAvailableToSpend } from './available';
+import { isBillCopy } from './recurring';
 import { allRows } from './query';
 
 /** Spending that is counted as a commitment elsewhere, so not "everyday" pace. */
@@ -95,6 +96,7 @@ export function assembleSafeToSpend(results, { convert = (a) => a, currency = 'U
   // Pay into, or payments out of, savings do not change what can be spent.
   const recurring = (recRes.data || [])
     .filter((r) => {
+      if (isBillCopy(r)) return false; // the bill itself is counted
       const a = byId[r.account_id];
       if (!a) return true;
       const credit = String(a.type || '').toLowerCase() === 'credit';
