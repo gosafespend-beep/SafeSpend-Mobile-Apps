@@ -23,9 +23,10 @@ export function buildCoachContext(d, { currency = 'USD', country = null, goals =
     },
     unpaidBillsTotal: round(a.unpaidBillsThisMonth),
     expectedIncome: round(a.expectedIncomeThisMonth),
-    monthlyGoalContributions: round(a.goalContributions),
+    setAsideForGoals: round(a.goalsReserved),
+    owedOnCards: round(a.cardOwed),
     topCategories: (d.categories || []).slice(0, 6).map((c) => ({ name: c.name, spent: round(c.total), budget: round(c.budget) })),
-    upcomingBills: (a.unpaidBillsList || []).slice(0, 8).map((b) => ({ name: b.name, amount: round(b.amount) })),
+    upcomingBills: (a.unpaidBillsList || []).slice(0, 8).map((b) => ({ name: b.name, amount: round(b.amount), due: b.date || null })),
     goals: (goals || []).slice(0, 6).map((g) => ({ name: g.name, saved: round(g.current), target: round(g.target), deadline: g.deadline || null })),
     debts: (debts || []).slice(0, 6).map((dt) => ({ name: dt.name, balance: round(dt.current) })),
   };

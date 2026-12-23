@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
+import { isNetworkError } from './query';
 
 /**
  * Offline write queue. When a Supabase insert fails because the device is
@@ -12,17 +13,14 @@ import { supabase } from './supabase';
  */
 const keyFor = (userId) => `write-queue:${userId}`;
 
-/** True when an error looks like a lost-connection failure (vs a real 4xx/5xx). */
-export function isNetworkError(e) {
-  const msg = String(e?.message || e || '').toLowerCase();
-  return (
-    msg.includes('network request failed') ||
-    msg.includes('failed to fetch') ||
-    msg.includes('network error') ||
-    msg.includes('timeout') ||
-    e?.name === 'TypeError' // RN throws TypeError on fetch when offline
-  );
-}
+const rejectedKeyFor = (userId) => `write-queue-rejected:${userId}`;
+
+// Lets the shell show "2 entries waiting to sync" without polling storage.
+const listeners = new Set();
+export const onQueueChange = (l) => { listeners.add(l); return () => listeners.delete(l); };
+const notify = () => listeners.forEach((l) => l());
+
+export { isNetworkError };
 
 async function readQueue(userId) {
   try {
@@ -35,6 +33,7 @@ async function readQueue(userId) {
 
 async function writeQueueRaw(userId, queue) {
   try { await AsyncStorage.setItem(keyFor(userId), JSON.stringify(queue)); } catch { /* noop */ }
+  notify();
 }
 
 /** Add an insert to the queue. `rows` is a single row object or an array. */
@@ -48,6 +47,31 @@ export async function enqueueInsert(userId, table, rows) {
 export async function pendingCount(userId) {
   if (!userId) return 0;
   return (await readQueue(userId)).length;
+}
+
+/**
+ * Entries the server refused after the person was told "saved offline". They
+ * used to be deleted without a word; now they are kept so the app can show what
+ * was lost and offer to try again or discard.
+ */
+export async function rejectedEntries(userId) {
+  if (!userId) return [];
+  try { return JSON.parse((await AsyncStorage.getItem(rejectedKeyFor(userId))) || '[]'); } catch { return []; }
+}
+
+export async function clearRejected(userId) {
+  await AsyncStorage.removeItem(rejectedKeyFor(userId)).catch(() => {});
+  notify();
+}
+
+/** Put refused entries back in the queue and try them again. */
+export async function retryRejected(userId) {
+  const rejected = await rejectedEntries(userId);
+  if (!rejected.length) return 0;
+  const queue = await readQueue(userId);
+  await writeQueueRaw(userId, [...queue, ...rejected.map(({ reason, ...e }) => e)]);
+  await clearRejected(userId);
+  return flushQueue(userId);
 }
 
 // Concurrency guard: flush is triggered from several places (sign-in effect,
@@ -75,23 +99,31 @@ async function flushQueueInner(userId) {
   if (!queue.length) return 0;
   let synced = 0;
   const remaining = [];
+  const rejected = [];
   for (let i = 0; i < queue.length; i++) {
     const entry = queue[i];
     try {
       const { error } = await supabase.from(entry.table).insert(entry.rows);
       if (error) {
-        // A real server rejection (not offline) — drop it so it can't wedge the
-        // queue forever; better to lose one bad row than block every later sync.
+        // A real server rejection must not block later entries, so it leaves the
+        // queue, but it is set aside for the person to see rather than dropped.
         if (isNetworkError(error)) { remaining.push(...queue.slice(i)); break; }
-        // else: drop this entry (skip) and continue
+        rejected.push({ ...entry, reason: error.message });
       } else {
         synced += 1;
       }
     } catch (e) {
       if (isNetworkError(e)) { remaining.push(...queue.slice(i)); break; }
-      // non-network throw → drop entry
+      rejected.push({ ...entry, reason: e?.message });
     }
   }
-  await writeQueueRaw(userId, remaining);
+  if (rejected.length) {
+    const before = await rejectedEntries(userId);
+    await AsyncStorage.setItem(rejectedKeyFor(userId), JSON.stringify([...before, ...rejected])).catch(() => {});
+  }
+  // Entries added while this ran (a save during sync) must survive the rewrite.
+  const handled = new Set(queue.map((q) => q.id));
+  const added = (await readQueue(userId)).filter((q) => !handled.has(q.id));
+  await writeQueueRaw(userId, [...remaining, ...added]);
   return synced;
 }

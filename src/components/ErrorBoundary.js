@@ -32,17 +32,16 @@ export default class ErrorBoundary extends React.Component {
     if (!this.state.error) return this.props.children;
     return (
       <View style={{ flex: 1, backgroundColor: c('bg'), alignItems: 'center', justifyContent: 'center', padding: 28, gap: 14 }}>
-        <Text style={{ fontSize: 40 }}>😕</Text>
-        <Text style={{ fontSize: 20, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>Something went wrong</Text>
-        <Text style={{ fontSize: 14, color: c('fgMuted'), textAlign: 'center', lineHeight: 21, maxWidth: 320 }}>
-          The screen hit an unexpected error. Your data is safe. Try again — if it keeps happening, restart the app.
+        <Text style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>This screen stopped working</Text>
+        <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', lineHeight: 21, maxWidth: 320 }}>
+          What you saved is safe. Try again, and if it happens again, close the app and open it.
         </Text>
         <Pressable
           onPress={() => this.setState({ error: null })}
           accessibilityRole="button"
-          style={({ pressed }) => [{ marginTop: 8, paddingVertical: 12, paddingHorizontal: 24, borderRadius: 12, backgroundColor: c('primary') }, pressed && { opacity: 0.9 }]}
+          style={({ pressed }) => [{ marginTop: 8, minHeight: 48, justifyContent: 'center', paddingHorizontal: 24, borderRadius: 12, backgroundColor: c('primary') }, pressed && { opacity: 0.9 }]}
         >
-          <Text style={{ color: '#fff', fontSize: 15, fontFamily: ff.semi }}>Try again</Text>
+          <Text style={{ color: c('onPrimary'), fontSize: 15, fontFamily: ff.semi }}>Try again</Text>
         </Pressable>
       </View>
     );

@@ -33,13 +33,13 @@ export function advanceDate(dateStr, freq) {
  */
 export async function processDueRecurring(userId) {
   const today = todayISO();
-  const { data: rows } = await supabase
+  const { data: rows, error: readError } = await supabase
     .from('recurring_transactions')
     .select('*')
     .eq('user_id', userId)
     .eq('is_active', true)
     .lte('next_due', today);
-  if (!rows || rows.length === 0) return 0;
+  if (readError || !rows || rows.length === 0) return 0;
 
   // Historical-FX stamp for auto-posted rows: rates + account currencies fetched
   // once. Offline / missing rate → no stamp (readers fall back to live convert).
@@ -70,8 +70,11 @@ export async function processDueRecurring(userId) {
       created += 1;
       next = advanceDate(next, r.frequency);
       guard += 1;
+      // Move the date on after every entry. Doing it once at the end meant a
+      // dropped connection part-way through posted the same entries again.
+      const { error: moveError } = await supabase.from('recurring_transactions').update({ next_due: next, last_processed: today }).eq('id', r.id);
+      if (moveError) break;
     }
-    await supabase.from('recurring_transactions').update({ next_due: next, last_processed: today }).eq('id', r.id);
   }
   return created;
 }

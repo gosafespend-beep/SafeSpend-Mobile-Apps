@@ -81,3 +81,12 @@ export function applyRules(rules, description) {
   if (!rules) return null;
   return rules[merchantKey(description)] || null;
 }
+
+/** A category was renamed: what was learned about it follows. */
+export async function renameRuleCategory(uid, from, to) {
+  const map = await readAll(uid);
+  const hit = Object.values(map).filter((r) => r.category === from);
+  if (!hit.length) return;
+  hit.forEach((r) => { map[r.key] = { ...r, category: to }; });
+  await writeAll(uid, map);
+}

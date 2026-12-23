@@ -1,6 +1,6 @@
 // Maps stored icon names (web/Lucide kebab-case, or mobile camelCase) to the
 // mobile Icon set so categories/goals show a real, distinct glyph instead of a
-// generic fallback. The mobile Icon set has ~99 glyphs — keep VALID in sync with
+// generic fallback. The mobile Icon set has ~100 glyphs — keep VALID in sync with
 // the keys in components/Icon.js so any already-mobile name passes straight through.
 
 const VALID = new Set([
@@ -16,7 +16,7 @@ const VALID = new Set([
   'flame', 'star', 'flag', 'mapPin', 'clock', 'lock', 'mail', 'eye', 'eyeOff',
   'messageCircle', 'award', 'calculator', 'percent', 'tag', 'ticket', 'newspaper',
   'cake', 'wine', 'pizza', 'parking', 'lightbulb', 'stethoscope', 'pill',
-  'dumbbell', 'heartPulse', 'handHeart', 'church', 'building', 'package', 'scissors',
+  'dumbbell', 'heartPulse', 'handHeart', 'church', 'building', 'package', 'scissors', 'refresh', 'repeat', 'info', 'pieChart', 'wifiOff',
 ]);
 
 // Lucide / web kebab-case names (and common synonyms) → mobile glyph. Prefer the

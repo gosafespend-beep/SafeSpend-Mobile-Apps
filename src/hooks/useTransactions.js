@@ -1,126 +1,85 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
+import { queryAll, allRows } from '../lib/query';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { usePeriod } from '../contexts/PeriodContext';
-import { normalizeIcon } from '../lib/icons';
+import { useSettings } from '../contexts/SettingsContext';
+import { useFx } from '../contexts/FxContext';
 import { cacheGet, cacheSet } from '../lib/cache';
-
-const EXPENSE_ICON = {
-  Groceries: 'shopping', 'Eating out': 'utensils', Transport: 'car', Bills: 'receipt',
-  Utilities: 'zap', 'Subscript.': 'film', Subscriptions: 'film', Fun: 'sparkles',
-};
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function iconFor(type, cat) {
-  if (type === 'income') return 'wallet';
-  return EXPENSE_ICON[cat] || 'shopping';
-}
-
-function timeOf(createdAt) {
-  if (!createdAt) return '';
-  const d = new Date(createdAt);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-function dayLabel(iso) {
-  const d = new Date(iso + 'T00:00:00');
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const yest = new Date(today); yest.setDate(today.getDate() - 1);
-  const fmt = (opts) => new Intl.DateTimeFormat('en-US', opts).format(d);
-  if (d.getTime() === today.getTime()) return `Today, ${fmt({ month: 'short', day: 'numeric' })}`;
-  if (d.getTime() === yest.getTime()) return `Yesterday, ${fmt({ month: 'short', day: 'numeric' })}`;
-  return fmt({ month: 'short', day: 'numeric' });
-}
+import { dayLabel } from '../lib/date';
+import { expenseRow, incomeRow, categoryNamer, newestFirst } from '../lib/txnRows';
 
 /**
- * All transactions (expenses + incomes), newest first, grouped by day with
- * per-day in/out totals. `filter` is one of: All | Income | Expenses.
- * Pass `{ allTime: true }` to ignore the selected period (used by Search, so
- * results aren't silently limited to the current month/year).
+ * Transactions, newest first, grouped by day. `filter` is All | Income |
+ * Expenses. Pass `{ allTime: true }` to ignore the chosen period (Search).
+ * Each row keeps its account's currency in `amount`; `shown` is the same amount
+ * in the display currency, which is what totals add up.
  */
 export function useTransactions(filter = 'All', { allTime = false } = {}) {
   const { user } = useAuth();
   const { tick } = useRefresh();
-  const { start: pStart, end: pEnd } = usePeriod();
-  const start = allTime ? '1970-01-01' : pStart;
-  const end = allTime ? '9999-12-31' : pEnd;
-  const limit = allTime ? 2000 : 500;
-  const [rows, setRows] = useState([]);
+  const { settings } = useSettings();
+  const { convert } = useFx();
+  const period = usePeriod();
+  const start = allTime ? '1970-01-01' : period.start;
+  const end = allTime ? '9999-12-31' : period.end;
+  const uid = user?.id;
+  const key = `txns:v2:${start}:${end}`;
+  const [store, setStore] = useState({ key: null, rows: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const load = useCallback(async () => {
-    if (!user) return;
+    if (!uid) return;
     setLoading(true); setError(null);
     try {
-    const [expRes, incRes, catRes, acctRes] = await Promise.all([
-      supabase.from('expenses').select('id, amount, category, note, date, created_at, account_id').eq('user_id', user.id).gte('date', start).lt('date', end).order('date', { ascending: false }).limit(limit),
-      supabase.from('incomes').select('id, amount, source, category, note, date, created_at, account_id').eq('user_id', user.id).gte('date', start).lt('date', end).order('date', { ascending: false }).limit(limit),
-      supabase.from('categories').select('id, name, icon').eq('user_id', user.id),
-      supabase.from('accounts').select('id, currency').eq('user_id', user.id),
-    ]);
-    // Some expenses store category as an id (from web bill-automation), most store
-    // it by name — index both ways so a row shows its real category icon either way.
-    const catById = {};
-    const catByName = {};
-    (catRes.data || []).forEach((cat) => { catById[cat.id] = cat; if (cat.name) catByName[cat.name.toLowerCase().trim()] = cat; });
-    // account_id → its currency, so each row shows its native amount.
-    const acctCur = {};
-    (acctRes.data || []).forEach((a) => { acctCur[a.id] = a.currency; });
-    const catName = (v) => (UUID_RE.test(v || '') && catById[v] ? catById[v].name : v);
-    const catIcon = (v) => {
-      const rec = (UUID_RE.test(v || '') && catById[v]) || catByName[String(v || '').toLowerCase().trim()];
-      return rec ? normalizeIcon(rec.icon) : iconFor('expense', v);
-    };
-
-    const expenses = (expRes.data || []).map((e) => ({
-      id: `e-${e.id}`, type: 'expense', label: e.note || catName(e.category) || 'Expense',
-      cat: catName(e.category) || '—', amount: Number(e.amount || 0), date: e.date, time: timeOf(e.created_at),
-      icon: catIcon(e.category), currency: acctCur[e.account_id] || null,
-    }));
-    const incomes = (incRes.data || []).map((i) => ({
-      id: `i-${i.id}`, type: 'income', label: i.note || i.source || 'Income',
-      cat: i.source || 'Income', amount: Number(i.amount || 0), date: i.date, time: timeOf(i.created_at),
-      icon: 'wallet', currency: acctCur[i.account_id] || null,
-    }));
-    const sorted = [...expenses, ...incomes].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    setRows(sorted);
-    // Cache the first page only — enough for instant cold-start/offline paint.
-    if (!allTime) cacheSet(user.id, `txns:${start}`, sorted.slice(0, 200));
+      const inRange = (q) => q.eq('user_id', uid).gte('date', start).lt('date', end);
+      const [expRes, incRes, catRes, acctRes] = await queryAll([
+        allRows(() => inRange(supabase.from('expenses').select('id, amount, category, note, date, created_at, account_id, is_recurring'))),
+        allRows(() => inRange(supabase.from('incomes').select('id, amount, source, note, date, created_at, account_id, is_recurring'))),
+        supabase.from('categories').select('id, name, icon, color').eq('user_id', uid),
+        supabase.from('accounts').select('id, currency').eq('user_id', uid),
+      ]);
+      const currencyOf = {};
+      (acctRes.data || []).forEach((a) => { currencyOf[a.id] = a.currency; });
+      const categories = catRes.data || [];
+      const opts = { categories, name: categoryNamer(categories), currencyOf };
+      const rows = [
+        ...(expRes.data || []).map((e) => expenseRow(e, opts)),
+        ...(incRes.data || []).map((i) => incomeRow(i, opts)),
+      ].sort(newestFirst);
+      setStore({ key, rows });
+      // The first page is enough to show something at once, or offline.
+      if (!allTime) cacheSet(uid, key, rows.slice(0, 200));
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [user, start, end, limit, allTime]);
+  }, [uid, start, end, allTime, key]);
 
-  // Stale-while-revalidate: hydrate the period's last good rows, refresh over them.
+  // Show the last good rows for this period while fresh ones load.
   useEffect(() => {
-    if (!user || allTime) return undefined;
+    if (!uid || allTime) return undefined;
     let active = true;
-    cacheGet(user.id, `txns:${start}`).then((cached) => {
-      if (active && cached && cached.length) setRows((cur) => (cur.length ? cur : cached));
+    cacheGet(uid, key).then((cached) => {
+      if (active && cached) setStore((cur) => (cur.key === key ? cur : { key, rows: cached }));
     });
     return () => { active = false; };
-  }, [user?.id, start, allTime]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [uid, key, allTime]);
 
   useEffect(() => { load(); }, [load, tick]);
 
-  const days = useMemo(() => {
-    const filtered = rows.filter((r) =>
-      filter === 'All' ? true : filter === 'Income' ? r.type === 'income' : r.type === 'expense'
-    );
-    const byDate = {};
-    filtered.forEach((r) => { (byDate[r.date] = byDate[r.date] || []).push(r); });
-    return Object.keys(byDate)
-      .sort((a, b) => (a < b ? 1 : -1))
-      .map((date) => {
-        const items = byDate[date];
-        const total = items.reduce(
-          (acc, t) => { if (t.type === 'income') acc.in += t.amount; else acc.out += t.amount; return acc; },
-          { in: 0, out: 0 }
-        );
-        return { date, label: dayLabel(date), total, items };
-      });
-  }, [rows, filter]);
+  // Never show one month's rows under another month's name.
+  const rows = store.key === key ? store.rows : null;
 
-  return { days, loading, error, reload: load, empty: rows.length === 0 };
+  const days = useMemo(() => {
+    const byDate = new Map();
+    (rows || []).forEach((r) => {
+      if (filter === 'Income' && r.type !== 'income') return;
+      if (filter === 'Expenses' && r.type !== 'expense') return;
+      if (!byDate.has(r.date)) byDate.set(r.date, []);
+      byDate.get(r.date).push({ ...r, shown: convert(r.amount, r.currency || settings.currency, settings.currency) });
+    });
+    return [...byDate.entries()].map(([date, items]) => ({ date, label: dayLabel(date), items }));
+  }, [rows, filter, convert, settings.currency]);
+
+  return { days, loading, error, reload: load, loaded: !!rows, empty: !!rows && rows.length === 0 };
 }

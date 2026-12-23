@@ -1,163 +1,119 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Pressable, ActivityIndicator, Alert } from 'react-native';
-import * as Haptics from 'expo-haptics';
-import { supabase } from '../lib/supabase';
-import { LinearGradient } from 'expo-linear-gradient';
-import { c, hsl, ff, num, shadow } from '../theme/tokens';
-import { SectionHeader, RingProgress, Icon } from '../components';
-import { Reveal } from '../components/motion';
-import { money } from '../lib/format';
-import { useGoals } from '../hooks/useGoals';
+import { View, Text, Pressable } from 'react-native';
+import { c, hsl, ff, numText } from '../theme/tokens';
+import { SectionHeader, RingProgress, Icon, Button, LinkButton, MenuButton } from '../components';
+import { Hero, HeroAmount } from '../components/Hero';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { ScreenSkeleton } from '../components/Skeleton';
-import { useSettings } from '../contexts/SettingsContext';
-import { AddGoalSheet, ContributionSheet } from '../sheets/GoalSheets';
 import ActionSheet from '../components/ActionSheet';
-import Confetti from '../components/Confetti';
+import { money } from '../lib/format';
+import { supabase } from '../lib/supabase';
+import { mustSucceed } from '../lib/query';
+import { confirmDelete } from '../lib/confirm';
+import { useGoals } from '../hooks/useGoals';
+import { useSettings } from '../contexts/SettingsContext';
+import { useEntitlement } from '../contexts/EntitlementContext';
+import { useCelebration } from '../contexts/CelebrationContext';
 import { useToast } from '../contexts/ToastContext';
-import { bumpRefresh } from '../contexts/RefreshContext';
+import { AddGoalSheet, ContributionSheet } from '../sheets/GoalSheets';
+
+export const deleteGoal = (g, done) => confirmDelete({
+  title: `Delete ${g.name}?`,
+  message: 'The goal and its history go. Money you set aside for it counts as spendable again. This can’t be undone.',
+  run: async () => {
+    await mustSucceed(supabase.from('goal_contributions').delete().eq('goal_id', g.id));
+    await mustSucceed(supabase.from('savings_goals').delete().eq('id', g.id));
+  },
+  done,
+});
+
+export const goalPct = (g) => (g.nativeTarget > 0 ? Math.min(100, (g.nativeCurrent / g.nativeTarget) * 100) : 0);
+
+/** One line on where a goal stands. */
+export function goalStatus(g, m0) {
+  if (g.done) return 'Reached. Its money stays set aside until you delete the goal.';
+  if (g.late) return `The date passed on ${g.deadline}. Pick a new one or keep going.`;
+  if (g.deadline) return g.perMo ? `${m0(g.perMo)} a month to get there by ${g.deadline}` : `By ${g.deadline}`;
+  return 'No date set';
+}
 
 export default function GoalsScreen({ onOpen }) {
-  const { data, loading, error, reload } = useGoals();
+  const { data, error, reload } = useGoals();
   const { settings } = useSettings();
+  const { requireWrite } = useEntitlement();
+  const { celebrate } = useCelebration();
   const { show } = useToast();
   const m0 = (n) => money(n, { currency: settings.currency, cents: false });
-  const [addOpen, setAddOpen] = useState(false);
-  const [editGoal, setEditGoal] = useState(null);
-  const [contribGoal, setContribGoal] = useState(null);
-  const [menuGoal, setMenuGoal] = useState(null);
-  const [celebrate, setCelebrate] = useState(0);
-  const doneIdsRef = useRef(null);
-  const halfIdsRef = useRef(null);
+  const own = (g) => (n) => money(n, { currency: g.currency, cents: false });
+  const [sheet, setSheet] = useState(null); // { kind: 'form' | 'add', goal }
+  const [menu, setMenu] = useState(null);
+  const before = useRef(null);
 
-  // Celebrate when a goal *newly* crosses 100% (confetti) or the halfway mark
-  // (a lighter nudge) — never on first load or for already-passed milestones.
+  // Only when a goal crosses the line now; never on first load.
   useEffect(() => {
     if (!data) return;
-    const pctOf = (g) => (g.target > 0 ? (g.current / g.target) * 100 : 0);
-    const nowDone = new Set(data.goals.filter((g) => g.done).map((g) => g.id));
-    const nowHalf = new Set(data.goals.filter((g) => !g.done && pctOf(g) >= 50).map((g) => g.id));
-    if (doneIdsRef.current === null) { doneIdsRef.current = nowDone; halfIdsRef.current = nowHalf; return; }
-    let justFinished = false; let justHalf = false;
-    nowDone.forEach((id) => { if (!doneIdsRef.current.has(id)) justFinished = true; });
-    nowHalf.forEach((id) => { if (!halfIdsRef.current.has(id)) justHalf = true; });
-    doneIdsRef.current = nowDone; halfIdsRef.current = nowHalf;
-    if (justFinished) {
-      setCelebrate((n) => n + 1);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      show('🎉 Goal reached — amazing work!', { icon: 'check' });
-    } else if (justHalf) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      show('Halfway to your goal! 💪', { icon: 'target' });
-    }
+    const done = new Set(data.goals.filter((g) => g.done).map((g) => g.id));
+    const half = new Set(data.goals.filter((g) => !g.done && goalPct(g) >= 50).map((g) => g.id));
+    const was = before.current;
+    before.current = { done, half };
+    if (!was) return;
+    const reached = data.goals.find((g) => done.has(g.id) && !was.done.has(g.id));
+    const halfway = data.goals.find((g) => half.has(g.id) && !was.half.has(g.id) && !was.done.has(g.id));
+    if (reached) celebrate(`You reached ${reached.name}.`);
+    else if (halfway) show(`Halfway to ${halfway.name}`, { icon: 'target' });
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onLong = (goal) => setMenuGoal(goal);
-  const confirmDelete = (goal) =>
-    Alert.alert('Delete goal?', 'The goal and its contribution history will be removed.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete', style: 'destructive', onPress: async () => {
-          await supabase.from('goal_contributions').delete().eq('goal_id', goal.id);
-          const { error: e } = await supabase.from('savings_goals').delete().eq('id', goal.id);
-          if (e) Alert.alert('Could not delete', e.message); else bumpRefresh();
-        },
-      },
-    ]);
+  if (!data) return error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton />;
 
-  if (error && !data) return <ErrorState onRetry={reload} />;
-  if (!data) return <ScreenSkeleton />;
+  const open = (kind, goal = null) => requireWrite('goal', () => setSheet({ kind, goal }));
+  const active = data.goals.filter((g) => !g.done);
+  const reached = data.goals.filter((g) => g.done);
 
-  const { goals, totalCurrent, totalTarget } = data;
+  const row = (g) => {
+    const pct = goalPct(g);
+    const f = own(g);
+    // perMo is worked out in the display currency.
+    const status = goalStatus(g, m0);
+    return (
+      <View key={g.id} style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, padding: 14, gap: 12 }}>
+        <Pressable onPress={() => onOpen && onOpen(g)} accessible={false} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 14 }, pressed && { opacity: 0.7 }]}>
+          <RingProgress percentage={pct} size={60} strokeWidth={6} color={hsl(g.color)}>
+            {g.done ? <Icon name="check" size={22} color={c('income')} stroke={2.5} /> : <Icon name={g.icon} size={20} color={hsl(g.color)} />}
+          </RingProgress>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{g.name}</Text>
+            <Text style={[numText(' of'), { fontSize: 15, color: c('fg'), marginTop: 2 }]}>{`${f(g.nativeCurrent)} of ${f(g.nativeTarget)}`}</Text>
+            <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: g.late ? c('warning') : c('fgMuted'), marginTop: 2 }}>{status}</Text>
+          </View>
+          <MenuButton onPress={() => setMenu(g)} label={`Options for ${g.name}`} />
+        </Pressable>
+        {g.done ? null : <Button block size="sm" variant="secondary" icon="plus" onPress={() => open('add', g)}>Add money</Button>}
+      </View>
+    );
+  };
 
   return (
     <View style={{ padding: 14, paddingBottom: 28, gap: 12 }}>
-      <View style={{ borderRadius: 14, borderWidth: 1, borderColor: c('income', 0.2), padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14, overflow: 'hidden' }}>
-        <LinearGradient colors={[c('income', 0.1), 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-        <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: c('income', 0.2), alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="target" size={20} color={c('income')} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 10, fontFamily: ff.semi, letterSpacing: 0.8, textTransform: 'uppercase', color: c('fgMuted') }}>Saved across all goals</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.3} style={[num(700), { fontSize: 24, color: c('income'), letterSpacing: -0.24, marginTop: 2 }]}>{m0(totalCurrent)}</Text>
-          <Text style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }}>{`of ${m0(totalTarget)} target across ${goals.length} goals`}</Text>
-        </View>
-      </View>
+      {!data.goals.length ? (
+        <EmptyState mascot="jar" title="What are you saving for?" message="A trip, a cushion, a laptop. What you set aside comes out of Safe to Spend, so you don’t spend it by accident." actionLabel="Set a goal" onAction={() => open('form')} />
+      ) : (
+        <Hero>
+          <HeroAmount label="Set aside for goals" value={data.totalCurrent} format={m0} note={`of ${m0(data.totalTarget)} in ${data.goals.length} goal${data.goals.length === 1 ? '' : 's'}`} />
+        </Hero>
+      )}
+      {active.length || reached.length ? <SectionHeader title="In progress" action={<LinkButton icon="plus" onPress={() => open('form')}>Set a goal</LinkButton>} /> : null}
+      {active.map(row)}
+      {reached.length ? <SectionHeader title="Reached" /> : null}
+      {reached.map(row)}
 
-      <SectionHeader title="Active goals" action={<Pressable hitSlop={8} onPress={() => setAddOpen(true)}><Text style={{ color: c('primary'), fontSize: 12, fontFamily: ff.med }}>+ New goal</Text></Pressable>} />
-
-      {goals.length === 0 ? (
-        <EmptyState
-          icon="target"
-          tone={c('income')}
-          title="No goals yet"
-          message="Set a target — a trip, an emergency fund, a new laptop — and watch your progress fill up."
-          actionLabel="New goal"
-          onAction={() => setAddOpen(true)}
-        />
-      ) : null}
-
-      {goals.map((goal, gi) => {
-        const pct = goal.target > 0 ? (goal.current / goal.target) * 100 : 0;
-        const ringColor = goal.done ? c('income') : pct > 80 ? c('warning') : hsl(goal.color);
-        return (
-          <Reveal key={goal.id} delay={gi * 40}>
-          <Pressable onPress={() => onOpen && onOpen(goal)} onLongPress={() => onLong(goal)} delayLongPress={300} style={({ pressed }) => [{ backgroundColor: c('surface'), borderWidth: 1, borderColor: goal.done ? c('income', 0.4) : c('border'), borderRadius: 14, padding: 16, ...shadow(1) }, pressed && { backgroundColor: c('surfaceHover') }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-              <RingProgress percentage={Math.min(pct, 100)} size={64} strokeWidth={6} color={ringColor}>
-                {goal.done ? (
-                  <Icon name="check" size={22} color={c('income')} stroke={2.5} />
-                ) : (
-                  <Text style={[num(700), { fontSize: 12, color: c('fg') }]}>{`${Math.round(pct)}%`}</Text>
-                )}
-              </RingProgress>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Icon name={goal.icon} size={14} color={hsl(goal.color)} />
-                  <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{goal.name}</Text>
-                </View>
-                <Text style={[num(400), { fontSize: 12, color: c('fgMuted'), marginTop: 4 }]}>{`${m0(goal.current)} of ${m0(goal.target)}`}</Text>
-                {goal.done ? (
-                  <Text style={{ fontSize: 12, color: c('income'), marginTop: 4, fontFamily: ff.med }}>🎉 Goal completed!</Text>
-                ) : (
-                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
-                    {goal.deadline ? (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Icon name="calendar" size={11} color={c('fgMuted')} />
-                        <Text style={{ fontSize: 11, color: c('fgMuted') }}>{goal.deadline}</Text>
-                      </View>
-                    ) : null}
-                    {goal.perMo ? <Text style={[num(400), { fontSize: 11, color: c('primary') }]}>{`Save ${m0(goal.perMo)}/mo`}</Text> : null}
-                  </View>
-                )}
-              </View>
-              {!goal.done ? (
-                <Pressable hitSlop={6} onPress={() => setContribGoal(goal)} style={({ pressed }) => [{ width: 36, height: 36, borderRadius: 11, backgroundColor: c('primary'), alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.85 }]}>
-                  <Icon name="plus" size={18} stroke={2.5} color="#fff" />
-                </Pressable>
-              ) : null}
-            </View>
-          </Pressable>
-          </Reveal>
-        );
-      })}
-
-      <Confetti trigger={celebrate} />
-
-      <AddGoalSheet open={addOpen} onClose={() => setAddOpen(false)} onSaved={reload} />
-      <AddGoalSheet open={!!editGoal} editing={editGoal} onClose={() => setEditGoal(null)} onSaved={reload} />
-      <ContributionSheet open={!!contribGoal} goal={contribGoal} onClose={() => setContribGoal(null)} onSaved={reload} />
-      <ActionSheet
-        open={!!menuGoal}
-        title={menuGoal?.name}
-        onClose={() => setMenuGoal(null)}
-        options={menuGoal ? [
-          { label: 'Add contribution', icon: 'plus', onPress: () => setContribGoal(menuGoal) },
-          { label: 'Edit goal', icon: 'pencil', onPress: () => setEditGoal(menuGoal) },
-          { label: 'Delete goal', icon: 'trash', destructive: true, onPress: () => confirmDelete(menuGoal) },
-        ] : []}
-      />
+      <AddGoalSheet open={sheet?.kind === 'form'} editing={sheet?.goal || null} onClose={() => setSheet(null)} />
+      <ContributionSheet open={sheet?.kind === 'add'} goal={sheet?.goal} onClose={() => setSheet(null)} />
+      <ActionSheet open={!!menu} title={menu?.name} onClose={() => setMenu(null)} options={menu ? [
+        { label: 'Add money', icon: 'plus', onPress: () => open('add', menu) },
+        { label: 'Edit', icon: 'pencil', onPress: () => open('form', menu) },
+        { label: 'Delete', icon: 'trash', destructive: true, onPress: () => deleteGoal(menu) },
+      ] : []} />
     </View>
   );
 }

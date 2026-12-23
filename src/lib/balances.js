@@ -63,9 +63,11 @@ export function computeBalances(accounts = [], expenses = [], incomes = [], tran
   // "Liquid" = spendable now. Excludes money the user has parked in savings /
   // investments (still an asset for net worth, but not "safe to spend today").
   const NON_LIQUID = new Set(['savings', 'investment', 'retirement']);
-  const liquidAssets = list
-    .filter((a) => !a.credit && a.isActive && !NON_LIQUID.has(String(a.type || '').toLowerCase()))
-    .reduce((s, a) => s + toDisplay(a), 0);
+  const isSpending = (a) => {
+    const type = String(a.type || '').toLowerCase();
+    return type !== 'credit' && a.is_active !== false && !NON_LIQUID.has(type);
+  };
+  const liquidAssets = list.filter(isSpending).reduce((s, a) => s + toDisplay(a), 0);
 
   // True when any aggregate here had to be converted — i.e. more than one
   // currency is in play among active accounts, OR the single account currency
@@ -77,5 +79,5 @@ export function computeBalances(accounts = [], expenses = [], incomes = [], tran
   const activeCurrencies = list.filter((a) => a.isActive).map((a) => a.currency);
   const multiCurrency = new Set([...activeCurrencies, displayCurrency]).size > 1;
 
-  return { list, assets, liquidAssets, liabilities, netWorth: assets - liabilities, multiCurrency };
+  return { list, assets, liquidAssets, liabilities, netWorth: assets - liabilities, multiCurrency, isSpending };
 }

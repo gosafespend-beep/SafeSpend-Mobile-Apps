@@ -36,32 +36,28 @@ describe('onboarding contract — steps', () => {
   });
 
   it('ends on the first expense, not on a congratulation', () => {
-    // Both flows used to hand over a dashboard and hope. 34 of 37 accounts
-    // have never recorded a transaction.
-    const last = contract.STEPS_FULL[contract.STEPS_FULL.length - 1];
-    expect(last).toBe('first-what');
-    expect(contract.STEPS_FULL).toContain('first-amount');
-    expect(screen).toContain("case 'first-amount':");
+    // 62 of 68 accounts have never recorded a transaction.
+    expect(contract.STEPS_FULL[contract.STEPS_FULL.length - 1]).toBe('first-expense');
   });
 
-  it('keeps Alerts after the Reveal', () => {
-    // Asking for notification permission before the user has anything to be
-    // notified about is the weakest possible moment to ask.
-    const steps = contract.STEPS_FULL;
-    expect(steps.indexOf('alerts')).toBeGreaterThan(steps.indexOf('reveal'));
-    // And it is the only mobile-only screen, per the platform split.
-    expect(sequence.STEP_DEFS.filter((x) => x.platform).map((x) => x.id)).toEqual(['alerts']);
+  it('stays short', () => {
+    // It was twenty-one screens. Anything new belongs in "Get set up" on Home.
+    expect(contract.STEPS_FULL.length).toBeLessThanOrEqual(6);
+    ['goal', 'debt', 'alerts'].forEach((id) => {
+      expect(contract.STEPS_FULL).not.toContain(id);
+      expect(contract.MOVED_OUT[id]).toBeTruthy();
+    });
   });
 
   it('asks for income, which is what the product computes from', () => {
     expect(contract.REQUIRED_FIELDS.map((f) => f.field)).toContain('income');
-    expect(screen).toContain("case 'income':");
+    contract.REQUIRED_FIELDS.forEach((f) => expect(contract.STEPS_FULL).toContain(f.step));
   });
 });
 
 describe('onboarding contract — telemetry', () => {
   const fired = new Set(
-    [...screen.matchAll(/track\('([a-z_]+)'/g), ...welcome.matchAll(/track\('([a-z_]+)'/g)]
+    [screen, welcome, navigator].flatMap((text) => [...text.matchAll(/track\('([a-z_]+)'/g)])
       .map((m) => m[1]),
   );
 
@@ -109,7 +105,9 @@ describe('onboarding contract — versioning', () => {
     // The tripwire for the gap a mirrored contract cannot close on its own:
     // two repos, two toolchains, no shared package. A different number on the
     // other side means one was edited alone.
-    expect(contract.CONTRACT_VERSION).toBe(3);
+    // Mobile moved first; web follows when it gets the short flow.
+    expect(contract.CONTRACT_VERSION).toBe(4);
+    expect(contract.WEB_CONTRACT_VERSION).toBe(3);
   });
 });
 
@@ -135,8 +133,9 @@ describe('onboarding contract — feel', () => {
   it('is felt at the two moments that matter', () => {
     // impact when the figure arrives; success only for something achieved.
     expect(screen).toContain('haptics.impact()');
-    expect(screen).toContain('haptics.success()');
-    expect(screen).toContain('celebrate(');
+    // The navigator does this once the first expense is really saved.
+    expect(navigator).toContain('haptics.success()');
+    expect(navigator).toContain('celebrate(');
   });
 
   it('never celebrates a shortfall', () => {
@@ -177,7 +176,7 @@ describe('onboarding — mascot', () => {
 
   it('ships an image for every screen the flow can reach', () => {
     const referenced = [...scene.matchAll(/mascot\/([a-z-]+)\.png/g)].map((m) => m[1]);
-    expect(referenced.length).toBeGreaterThan(10);
+    expect(referenced.length).toBeGreaterThanOrEqual(contract.STEPS_FULL.length);
     new Set(referenced).forEach((name) => {
       expect(fs.existsSync(path.join(assetDir, `${name}.png`))).toBe(true);
     });
@@ -219,10 +218,5 @@ describe('onboarding — chapters', () => {
       expect(typeof s.subtitle).toBe('string');
       expect(s.subtitle.length).toBeGreaterThan(0);
     });
-  });
-
-  it('does not promise a screen count the forks can falsify', () => {
-    const intro = sequence.STEP_DEFS.find((s) => s.id === 'intro');
-    expect(intro.subtitle).not.toMatch(/\b(six|few|three|five)\b/i);
   });
 });

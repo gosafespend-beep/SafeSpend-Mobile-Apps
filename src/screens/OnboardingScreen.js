@@ -1,583 +1,300 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { View, Text, Pressable, ScrollView, Linking, Animated } from 'react-native';
+import { View, Text, Pressable, ScrollView, Animated, KeyboardAvoidingView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { c, ff, num, alpha } from '../theme/tokens';
 import { Button, Icon, Badge } from '../components';
 import { AnimatedNumber, useAnimatedProgress, Reveal as Rise } from '../components/motion';
-import { AmountField, DayField, ChoiceField, MultiField, ForkField, NameField } from '../components/OnboardingFields';
+import { AmountField, SegmentField, ChipField, DateField, FieldHint } from '../components/FormSheet';
+import { Input } from '../components';
+import { DayOfMonth } from '../components/fields';
 import OnboardingScene from '../components/OnboardingScene';
-import { SUPPORTED_CURRENCIES, money, currencySymbol } from '../lib/format';
-import { useAppLock } from '../contexts/AppLockContext';
-import { useCelebration } from '../contexts/CelebrationContext';
-import { useAuth } from '../contexts/AuthContext';
-import { requestNotifPermission, scheduleActivationNudge } from '../lib/notifications';
+import CurrencyList from '../components/CurrencyList';
+import { money, currencySymbol, SUPPORTED_CURRENCIES } from '../lib/format';
+import { guessCurrency } from '../lib/locale';
+import { parseAmount } from '../lib/amount';
+import { toLocalISODate, formatDate } from '../lib/date';
 import { computeAvailableToSpend } from '../lib/available';
+import { buildSeed, previewInputs } from '../lib/onboardingSeed';
 import { haptics } from '../lib/haptics';
+import { isNetworkError } from '../lib/query';
 import { track } from '../lib/analytics';
 import {
-  stepsFor, ACCOUNT_OPTIONS, FREQUENCY_OPTIONS, OVERSPEND_CATEGORIES,
-  reflect, reflectDay, BUILDING_LINES, CHAPTERS,
-  BILL_SUGGESTIONS, FIRST_EXPENSE_SUGGESTIONS,
+  stepsFor, ACCOUNT_OPTIONS, FREQUENCY_OPTIONS, CHAPTERS, BILL_SUGGESTIONS, FIRST_EXPENSE_SUGGESTIONS,
 } from '../lib/onboardingSteps';
 
+const DAY = 86400000;
+const plusDays = (n) => toLocalISODate(new Date(Date.now() + n * DAY));
+
+/** Likely next pay dates, so most people tap once instead of using a calendar. */
+function payDateChoices(frequency) {
+  if (frequency !== 'monthly') {
+    return Array.from({ length: 7 }, (_, i) => plusDays(i + 1)).map((iso, i) => ({
+      value: iso, label: i === 0 ? 'Tomorrow' : formatDate(iso, 'long').split(',')[0] + ' ' + formatDate(iso),
+    }));
+  }
+  const now = new Date();
+  const at = (day) => {
+    const make = (offset) => {
+      const last = new Date(now.getFullYear(), now.getMonth() + offset + 1, 0).getDate();
+      return new Date(now.getFullYear(), now.getMonth() + offset, Math.min(day, last));
+    };
+    const first = make(0);
+    return toLocalISODate(toLocalISODate(first) > toLocalISODate(now) ? first : make(1)); // never today: see nextPayDate
+  };
+  return [1, 15, 25, 31].map((d) => ({ value: at(d), label: formatDate(at(d)) }))
+    .filter((o, i, all) => all.findIndex((x) => x.value === o.value) === i)
+    .sort((a, b) => (a.value < b.value ? -1 : 1));
+}
+
 /**
- * Onboarding, rendered from the sequence in lib/onboardingSteps.js.
- *
- * Replaces a seven-step screen whose steps were a conditional chain and whose
- * Money step asked five things at once. Twenty screens, one question each.
- * Finance is the longest onboarding category in the industry and seven of the
- * ten longest apps are finance apps, so this is the norm for the category
- * rather than an indulgence.
- *
- * The web app renders the same ids in the same order. `alerts` is the one
- * mobile-only screen and it sits after the reveal, because asking for
- * notification permission before the user has anything to be notified about is
- * the weakest moment to ask.
+ * Onboarding: six screens (lib/onboardingSteps.js), ending with a first logged
+ * expense. `onComplete(seed, currency)` saves everything and resolves to
+ * { ok, error }; this screen stays up, with the answers intact, until it works.
  */
-
-const DEFAULT_GOAL_MONTHS = 6;
-
 export default function OnboardingScreen({ onComplete, topInset = 0, initialCurrency, intents = [], fromWelcome = false }) {
   const insets = useSafeAreaInsets();
-  const { celebrate } = useCelebration();
-  const { supported: lockSupported, setEnabled: setLockEnabled } = useAppLock();
-  const { user } = useAuth();
-
   const [index, setIndex] = useState(0);
-  const [currency, setCurrency] = useState(initialCurrency || 'USD');
-  const [accountType, setAccountType] = useState(null);
+  const [currency, setCurrency] = useState(() => initialCurrency || guessCurrency(SUPPORTED_CURRENCIES.map((x) => x.code)));
+  const [accountType, setAccountType] = useState('bank');
   const [balance, setBalance] = useState('');
-  const [income, setIncome] = useState('');
-  const [frequency, setFrequency] = useState('monthly');
-  const [payday, setPayday] = useState(null);
-  const [hasBill, setHasBill] = useState(null);
+  const [payFrequency, setPayFrequency] = useState('monthly');
+  const [payAmount, setPayAmount] = useState('');
+  const [payDate, setPayDate] = useState(null);
+  const [otherDate, setOtherDate] = useState(false);
   const [billName, setBillName] = useState('');
   const [billAmount, setBillAmount] = useState('');
-  const [billDay, setBillDay] = useState(null);
-  const [overspend, setOverspend] = useState([]);
-  const [savingFor, setSavingFor] = useState(null);
-  const [goalTarget, setGoalTarget] = useState('');
-  const [hasDebt, setHasDebt] = useState(null);
-  const [debtAmount, setDebtAmount] = useState('');
-  const [notifsOn, setNotifsOn] = useState(null);
+  const [billDay, setBillDay] = useState(1);
   const [firstAmount, setFirstAmount] = useState('');
   const [firstWhat, setFirstWhat] = useState('');
-  const [buildLine, setBuildLine] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const [refused, setRefused] = useState(false); // the server said no, rather than no connection
 
-  const numOr0 = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
+  const steps = useMemo(() => stepsFor(fromWelcome), [fromWelcome]);
+  const step = steps[index];
+  const isLast = index === steps.length - 1;
   const symbol = currencySymbol(currency);
-  const m = (n) => money(n, { currency, cents: false });
+  const m = (n) => money(n, { currency, cents: false, reveal: true });
 
-  const forks = useMemo(
-    () => ({ 'has-bill': hasBill === true, 'saving-for': savingFor === true, 'has-debt': hasDebt === true }),
-    [hasBill, savingFor, hasDebt],
-  );
-  const steps = useMemo(() => stepsFor(fromWelcome, forks), [fromWelcome, forks]);
-  const step = steps[Math.min(index, steps.length - 1)];
-  const isLast = index >= steps.length - 1;
+  const payChoices = useMemo(() => payDateChoices(payFrequency), [payFrequency]);
+  const answers = {
+    accountType,
+    balance: parseAmount(balance),
+    payAmount: parseAmount(payAmount),
+    payFrequency,
+    payDate: payDate || payChoices[0].value,
+    billName, billAmount: parseAmount(billAmount), billDay,
+    firstAmount: parseAmount(firstAmount), firstWhat,
+  };
 
-  /*
-   * Progress within the current chapter, not across the whole flow.
-   *
-   * The bar has one segment per chapter, so what it needs is how far through
-   * this act you are — measured against the steps sharing this chapter in the
-   * PRUNED sequence, so a fork that removes three screens shortens the segment
-   * rather than stalling it.
-   */
-  const chapterSteps = step ? steps.filter((s) => s.chapter === step.chapter) : [];
-  const posInChapter = step ? chapterSteps.findIndex((s) => s.id === step.id) : 0;
-  const progress = ((posInChapter + 1) / Math.max(1, chapterSteps.length)) * 100;
-  const progressAnim = useAnimatedProgress(progress);
+  // The same rows that will be saved, through the same maths Home uses, so the
+  // number here is the number on the next screen.
+  const reveal = computeAvailableToSpend(previewInputs(buildSeed({ userId: null, currency, answers: { ...answers, firstAmount: 0 } })));
+  const hasNumber = reveal.status !== 'new';
 
-  /**
-   * Everything entered so far, as the figure it produces.
-   *
-   * Savings and credit contribute nothing to the opening balance, matching the
-   * liquid-balance rule everywhere else: money set aside is not money that is
-   * safe to spend, and the reveal must not disagree with the dashboard the user
-   * lands on thirty seconds later.
-   */
-  const reveal = useMemo(() => {
-    const liquid = accountType === 'savings' || accountType === 'credit' ? 0 : numOr0(balance);
-    const inc = numOr0(income);
-    const bill = numOr0(billAmount);
-    const res = computeAvailableToSpend({
-      liquidBalance: liquid,
-      bills: bill > 0 ? [{ id: 'onb', name: billName.trim() || 'Fixed bill', amount: bill, due_day: billDay || 1, is_active: true }] : [],
-      billStatuses: [],
-      // A deadline, not null: computeAvailableToSpend skips any goal without
-      // one, so passing null made the reveal reserve nothing while the
-      // dashboard — seconds later — reserved target/6. On a 3,000 goal that is
-      // a 500 drop between the last onboarding screen and the first real one,
-      // which reads as the product having lied about the number it just spent
-      // twenty screens computing.
-      goals: numOr0(goalTarget) > 0
-        ? [{ target_amount: numOr0(goalTarget), current_amount: 0, deadline: goalDeadline(DEFAULT_GOAL_MONTHS) }]
-        : [],
-      recurring: inc > 0 ? [{ type: 'income', amount: inc, is_active: true, next_due: nextDue(payday || 1), description: 'Income' }] : [],
-      avgDailySpend: 0,
-    });
-    return { ...res, hasInputs: liquid > 0 || inc > 0 || bill > 0 };
-  }, [accountType, balance, income, payday, billName, billAmount, billDay, goalTarget]);
-
-  /**
-   * The floating values over the illustration.
-   *
-   * The detail that separates the reference flows from a form: what you just
-   * typed, shown back on the picture. Capped at two — three is a dashboard —
-   * and the running figure is suppressed when it would repeat the chip above
-   * it, which happens on the balance screen before any income is entered.
-   */
-  const chips = useMemo(() => {
-    const out = [];
-    if (!step) return out;
-    const ordinal = (n) => (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
-
-    if (step.id === 'balance' && numOr0(balance) > 0) {
-      out.push({ label: 'In the account', value: m(numOr0(balance)), tone: c('primary') });
-    }
-    if ((step.id === 'income' || step.id === 'pay-frequency') && numOr0(income) > 0) {
-      out.push({ label: 'Each month', value: `+${m(numOr0(income))}`, tone: c('income') });
-    }
-    if (step.id === 'payday' && payday) {
-      out.push({ label: 'Payday', value: `${payday}${ordinal(payday)}`, tone: c('income') });
-    }
-    if (step.id.indexOf('bill-') === 0 && numOr0(billAmount) > 0) {
-      out.push({ label: billName.trim() || 'Bill', value: `−${m(numOr0(billAmount))}`, tone: c('expense') });
-    }
-    if (step.id === 'goal-detail' && numOr0(goalTarget) > 0) {
-      out.push({ label: 'Per month', value: m(numOr0(goalTarget) / DEFAULT_GOAL_MONTHS), tone: c('savings') });
-    }
-    if (step.id === 'debt-detail' && numOr0(debtAmount) > 0) {
-      out.push({ label: 'Left to pay', value: m(numOr0(debtAmount)), tone: c('expense') });
-    }
-    const running = m(reveal.availableToSpend);
-    if (reveal.hasInputs && step.id !== 'reveal' && step.kind !== 'compute'
-        && out.length < 2 && !out.some((x) => x.value === running)) {
-      out.push({ label: 'Safe to spend', value: running, tone: c('primary') });
-    }
-    return out;
-  }, [step && step.id, balance, income, payday, billName, billAmount, goalTarget, debtAmount, reveal]); // eslint-disable-line react-hooks/exhaustive-deps
+  const progressAnim = useAnimatedProgress(((index + 1) / steps.length) * 100);
 
   /* ---------------------------------------------------------- telemetry -- */
-
   useEffect(() => {
-    if (!step) return;
     track('onboarding_step', { step: step.id, index });
     // A light tap when the figure arrives. Deliberately impact(), not success():
     // success is for something achieved, and a shortfall must not feel like one.
-    if (step.id === 'reveal' && reveal.hasInputs) haptics.impact();
-  }, [step && step.id, index]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (step.id === 'reveal') haptics.impact();
+  }, [step.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const finished = useRef(false);
-  const stepRef = useRef(step && step.id);
-  stepRef.current = step && step.id;
+  const stepRef = useRef(step.id);
+  stepRef.current = step.id;
   useEffect(() => () => {
-    // Read from a ref with empty deps, or one walk-away is reported twenty times.
-    if (!finished.current) track('onboarding_abandon', { step: stepRef.current, index: 0 });
+    // Read from a ref with empty deps, or one walk-away is reported many times.
+    if (!finished.current) track('onboarding_abandon', { step: stepRef.current });
   }, []);
 
-  /* ------------------------------------------------------------ compute -- */
-
-  useEffect(() => {
-    if (!step || step.kind !== 'compute') return;
-    setBuildLine(0);
-    const timers = BUILDING_LINES.map((_, i) => setTimeout(() => setBuildLine(i), i * 550));
-    const done = setTimeout(() => setIndex((i) => i + 1), BUILDING_LINES.length * 550 + 300);
-    return () => { timers.forEach(clearTimeout); clearTimeout(done); };
-  }, [step && step.kind]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* ---------------------------------------------------------------- nav -- */
-
-  const canContinue = (() => {
-    if (!step) return false;
-    switch (step.id) {
-      case 'currency': return Boolean(currency);
-      case 'account-type': return Boolean(accountType);
-      case 'income': return numOr0(income) > 0;
-      case 'pay-frequency': return Boolean(frequency);
-      case 'payday': return payday !== null;
-      case 'has-bill': return hasBill !== null;
-      case 'bill-amount': return numOr0(billAmount) > 0;
-      case 'bill-day': return billDay !== null;
-      case 'saving-for': return savingFor !== null;
-      case 'has-debt': return hasDebt !== null;
-      case 'alerts': return notifsOn !== null;
-      // Balance, names and the first expense stay skippable: blocking on them
-      // trades a completed setup for a perfect one.
-      default: return true;
-    }
-  })();
-
-  const finish = () => {
+  /* ------------------------------------------------------------- finish -- */
+  const finish = async (skippedAt, withoutSaving = false) => {
+    setSaving(true);
+    setError(null);
+    // `finished` first: a successful save unmounts this screen.
     finished.current = true;
-    const type = accountType || 'bank';
-    const preset = ACCOUNT_OPTIONS.find((o) => o.id === type);
-    const inc = numOr0(income);
-    const bill = numOr0(billAmount);
-    const first = numOr0(firstAmount);
-
-    if (first > 0) {
-      track('first_transaction', { where: 'onboarding', amount: first });
-      haptics.success();
-      celebrate('First transaction logged! 🎉');
+    const res = await onComplete(answers, currency, { withoutSaving });
+    if (!res || res.ok) {
+      if (skippedAt) track('onboarding_skip', { step: skippedAt });
+      track('onboarding_complete', {
+        currency, intents: intents.join(','), accountType,
+        hasBalance: answers.balance > 0, hasIncome: answers.payAmount > 0, hasBill: answers.billAmount > 0,
+        firstExpense: answers.firstAmount > 0, skipped: !!skippedAt, screens: steps.length,
+      });
+      return;
     }
-
-    track('onboarding_complete', {
-      currency, intents: intents.join(','), accountType: type,
-      hasBalance: numOr0(balance) > 0, hasIncome: inc > 0, hasBill: bill > 0,
-      categories: overspend.length, hasGoal: numOr0(goalTarget) > 0,
-      hasDebt: numOr0(debtAmount) > 0, firstExpense: first > 0,
-      notifsOn: notifsOn === true, safeToSpend: reveal.availableToSpend,
-      screens: steps.length,
-    });
-
-    if (notifsOn !== true) scheduleActivationNudge();
-
-    onComplete({
-      currency,
-      accounts: [{
-        name: (preset && preset.label.replace(/^A /, '')) || 'Account',
-        type,
-        color: preset ? `hsl(${preset.tone})` : c('primary'),
-        initial_balance: numOr0(balance),
-      }],
-      recurringIncome: inc > 0
-        ? { type: 'income', amount: inc, description: 'Income', category: 'Income', frequency, next_due: nextDue(payday || 1) }
-        : null,
-      bill: bill > 0 ? { name: billName.trim() || 'Fixed bill', amount: bill, due_day: billDay || 1 } : null,
-      categories: overspend,
-      goal: numOr0(goalTarget) > 0 ? { name: 'Savings goal', target: numOr0(goalTarget), months: DEFAULT_GOAL_MONTHS } : null,
-      debt: numOr0(debtAmount) > 0 ? { name: 'Debt', amount: numOr0(debtAmount) } : null,
-      firstExpense: first > 0 ? { amount: first, description: firstWhat.trim() || 'First expense' } : null,
-    });
+    finished.current = false;
+    setSaving(false);
+    haptics.error();
+    const offline = isNetworkError(res.error);
+    setRefused(!offline);
+    setError(offline
+      ? 'No connection, so nothing is saved yet. Your answers are still here.'
+      : 'Something went wrong while saving. Your answers are still here.');
   };
 
-  const next = () => { if (isLast) finish(); else setIndex((i) => i + 1); };
-
-  const skip = () => {
-    finished.current = true;
-    track('onboarding_skip', { step: step && step.id });
-    onComplete({ currency, accounts: [], recurringIncome: null, bill: null, categories: [], goal: null, debt: null, firstExpense: null });
-  };
-
-  const enableNotifs = async () => {
-    const { granted, blocked } = await requestNotifPermission();
-    setNotifsOn(granted);
-    track('notif_permission', { granted, blocked, where: 'onboarding' });
-    if (!granted && blocked) Linking.openSettings().catch(() => {});
-    if (lockSupported && granted) setLockEnabled(true);
-  };
+  const next = () => { if (isLast) finish(); else { setError(null); setIndex((i) => i + 1); } };
+  // Skip leaves with whatever has been answered so far.
+  const skip = () => finish(step.id);
 
   /* --------------------------------------------------------------- body -- */
+  const account = ACCOUNT_OPTIONS.find((o) => o.id === accountType);
+  const freq = FREQUENCY_OPTIONS.find((o) => o.id === payFrequency);
 
   const body = () => {
-    if (!step) return null;
     switch (step.id) {
-      case 'intro':
+      case 'currency':
+        return <CurrencyList value={currency} onChange={setCurrency} />;
+
+      case 'account':
         return (
-          // Left-aligned, in a panel. Centring one paragraph inside a
-          // left-aligned card gives the screen two competing axes.
-          <View style={{ backgroundColor: alpha(c('surfaceSecondary'), 0.6), borderRadius: 12, borderWidth: 1, borderColor: c('border'), padding: 14 }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 13, color: c('fgMuted'), lineHeight: 19 }}>
-              Nothing you enter leaves your account, and we never ask for a bank login.
-            </Text>
+          <View style={{ gap: 18 }}>
+            <ChipField label="Account" value={accountType} onChange={setAccountType}
+              options={ACCOUNT_OPTIONS.map((o) => ({ value: o.id, label: o.label, icon: o.icon }))} />
+            <AmountField label={account.balanceLabel} symbol={symbol} value={balance} onChange={setBalance}
+              hint={accountType === 'credit' ? 'Money owed comes out of your Safe to Spend.' : 'We never ask for a bank login. You type it, you control it.'} />
           </View>
         );
 
-      case 'currency':
+      case 'pay':
         return (
-          <ChoiceField
-            value={currency}
-            onChange={setCurrency}
-            options={SUPPORTED_CURRENCIES.slice(0, 6).map((cur) => ({
-              id: cur.code, label: `${cur.symbol}  ${cur.code}`, hint: cur.country || cur.name,
-            }))}
-          />
+          <View style={{ gap: 18 }}>
+            <SegmentField label="How often" value={payFrequency}
+              onChange={(v) => { setPayFrequency(v); setPayDate(null); setOtherDate(false); }}
+              options={FREQUENCY_OPTIONS.map((o) => ({ value: o.id, label: o.label }))} />
+            <AmountField label={freq.amountLabel} symbol={symbol} value={payAmount} onChange={setPayAmount} />
+            {answers.payAmount > 0 ? (
+              otherDate ? (
+                <DateField label="Next payday" value={answers.payDate} minimumDate={new Date(Date.now() + DAY)} onChange={setPayDate} />
+              ) : (
+                <ChipField label="Next payday" value={answers.payDate}
+                  onChange={(v) => { if (v === 'other') setOtherDate(true); else setPayDate(v); }}
+                  options={[...payChoices, { value: 'other', label: 'Another date', icon: 'calendar' }]}
+                  hint="Already been paid today? Choose the next one." />
+              )
+            ) : null}
+          </View>
         );
 
-      case 'account-type':
-        return <ChoiceField options={ACCOUNT_OPTIONS} value={accountType} onChange={setAccountType} />;
-
-      case 'balance':
-        return <AmountField autoFocus value={balance} onChange={setBalance} symbol={symbol}
-          reflection={reflect('balance', { value: numOr0(balance), money: m })} />;
-
-      case 'income':
-        return <AmountField autoFocus value={income} onChange={setIncome} symbol={symbol}
-          reflection={reflect('income', { value: numOr0(income), money: m })} />;
-
-      case 'pay-frequency':
-        return <ChoiceField options={FREQUENCY_OPTIONS} value={frequency} onChange={setFrequency} />;
-
-      case 'payday':
-        return <DayField value={payday} onChange={setPayday} reflection={reflectDay(payday)} />;
-
-      case 'has-bill':
-        return <ForkField value={hasBill} onChange={setHasBill} yesLabel="Yes, I do" noLabel="Not really" />;
-
-      case 'bill-name':
-        return <NameField autoFocus value={billName} onChange={setBillName}
-          placeholder="Rent" suggestions={BILL_SUGGESTIONS} />;
-
-      case 'bill-amount':
-        return <AmountField autoFocus value={billAmount} onChange={setBillAmount} symbol={symbol}
-          reflection={reflect('bill-amount', { value: numOr0(billAmount), income: numOr0(income), money: m })} />;
-
-      case 'bill-day':
-        return <DayField value={billDay} onChange={setBillDay} reflection={reflectDay(billDay)} />;
-
-      case 'overspend':
+      case 'bill':
         return (
-          <MultiField
-            options={OVERSPEND_CATEGORIES}
-            values={overspend}
-            onToggle={(id) => setOverspend((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])}
-            reflection={reflect('overspend', { count: overspend.length, money: m })}
-          />
-        );
-
-      case 'saving-for':
-        return <ForkField value={savingFor} onChange={setSavingFor} yesLabel="Yes" noLabel="Not yet" />;
-
-      case 'goal-detail':
-        return <AmountField autoFocus value={goalTarget} onChange={setGoalTarget} symbol={symbol}
-          reflection={reflect('goal-detail', { value: numOr0(goalTarget), money: m })} />;
-
-      case 'has-debt':
-        return <ForkField value={hasDebt} onChange={setHasDebt} yesLabel="Yes" noLabel="Nothing right now" />;
-
-      case 'debt-detail':
-        return <AmountField autoFocus value={debtAmount} onChange={setDebtAmount} symbol={symbol}
-          reflection={reflect('debt-detail', { value: numOr0(debtAmount), money: m })} />;
-
-      case 'building':
-        return (
-          <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.3}
-            style={{ fontSize: 14, color: c('fgMuted'), textAlign: 'center' }}>
-            {BUILDING_LINES[buildLine]}
-          </Text>
+          <View style={{ gap: 18 }}>
+            <ChipField label="What is it?" value={BILL_SUGGESTIONS.includes(billName) ? billName : null} onChange={setBillName}
+              options={BILL_SUGGESTIONS.map((s) => ({ value: s, label: s }))} />
+            <Input placeholder="Or type a name" value={billName} onChange={setBillName} />
+            <AmountField label="How much each month" symbol={symbol} value={billAmount} onChange={setBillAmount} />
+            {answers.billAmount > 0 ? <DayOfMonth value={billDay} onChange={setBillDay} /> : null}
+          </View>
         );
 
       case 'reveal':
-        return reveal.hasInputs ? (
+        return hasNumber ? (
           <View style={{ alignItems: 'center', gap: 10 }}>
             {/* Counts up rather than appearing. A number that lands instantly
                 reads as a receipt. */}
             <AnimatedNumber
               value={reveal.availableToSpend}
               format={m}
-              numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
+              numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}
               maxFontSizeMultiplier={1.3}
-              style={[num(700), { fontSize: 40, letterSpacing: -0.6, color: c('primary') }]}
+              style={[num(700), { fontSize: 40, letterSpacing: -0.6, color: reveal.status === 'danger' ? c('expense') : c('primary') }]}
             />
             <Badge variant={reveal.status === 'danger' ? 'expense' : reveal.status === 'caution' ? 'warning' : 'income'}>
-              {reveal.status === 'danger' ? 'Shortfall' : reveal.status === 'caution' ? 'Caution' : 'Healthy'}
+              {reveal.status === 'danger' ? 'Short this month' : reveal.status === 'caution' ? 'Tight' : 'Comfortable'}
             </Badge>
-            <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 13, color: c('fgMuted'), textAlign: 'center' }}>
-              {reveal.statusMessage}
+            <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>
+              {reveal.availableToSpend > 0
+                ? `About ${m(reveal.dailySafe)} a day for the ${reveal.daysRemaining} days left this month.`
+                : `${reveal.statusMessage}. Knowing now gives you time to adjust.`}
             </Text>
-            <View style={{ alignSelf: 'stretch', gap: 8, backgroundColor: c('surfaceSecondary'), borderRadius: 13, padding: 15, marginTop: 4 }}>
-              <Row label="Starting balance" value={m(reveal.liquidBalance)} />
-              {reveal.expectedIncomeThisMonth > 0 ? <Row label="Income still due" value={`+${m(reveal.expectedIncomeThisMonth)}`} tone={c('income')} /> : null}
-              {reveal.unpaidBillsThisMonth > 0 ? <Row label="Bills to pay" value={`−${m(reveal.unpaidBillsThisMonth)}`} tone={c('expense')} /> : null}
-              {reveal.goalContributions > 0 ? <Row label="Set aside for your goal" value={`−${m(reveal.goalContributions)}`} /> : null}
-              <Row label="That’s about" value={`${m(reveal.dailySafe)}/day · ${reveal.daysRemaining}d`} />
+            <View style={{ alignSelf: 'stretch', gap: 10, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, padding: 16, marginTop: 4 }}>
+              {reveal.lines.filter((l) => l.amount !== 0 || l.key === 'liquid').map((l) => (
+                <View key={l.key} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                  <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{l.label}</Text>
+                  <Text style={[num(600), { fontSize: 13, color: c('fg') }]}>{l.key === 'liquid' ? m(l.amount) : `${l.sign > 0 ? '+' : '−'}${m(l.amount)}`}</Text>
+                </View>
+              ))}
             </View>
           </View>
         ) : (
-          <View style={{ alignItems: 'center', gap: 10 }}>
-            <Icon name="sparkles" size={28} color={c('income')} />
-            <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 14, color: c('fgMuted'), textAlign: 'center', lineHeight: 20 }}>
-              Add your income whenever you’re ready and we’ll work out what’s safe to spend.
-            </Text>
-          </View>
+          <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>
+            This is where your number will be: what you can spend after bills are covered. Go back to add a balance or your pay, or do it later from Home.
+          </Text>
         );
 
-      case 'alerts':
+      case 'first-expense':
         return (
-          <View style={{ gap: 12 }}>
-            <ForkField
-              value={notifsOn}
-              onChange={(v) => { setNotifsOn(v); if (v) enableNotifs(); }}
-              yesLabel="Yes, remind me"
-              noLabel="No thanks"
-            />
-            {/* Teasing the actual notification is what turns a permission
-                request into an offer. */}
-            <View style={{ backgroundColor: c('surfaceSecondary'), borderRadius: 12, padding: 13, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-              <Icon name="bell" size={16} color={c('fgMuted')} />
-              <Text maxFontSizeMultiplier={1.3} style={{ flex: 1, fontSize: 12, color: c('fgMuted'), lineHeight: 17 }}>
-                “Rent is due in 3 days — you’ve got enough set aside.”
-              </Text>
-            </View>
+          <View style={{ gap: 18 }}>
+            <AmountField label="How much" symbol={symbol} value={firstAmount} onChange={setFirstAmount} />
+            <ChipField label="What was it?" value={FIRST_EXPENSE_SUGGESTIONS.includes(firstWhat) ? firstWhat : null} onChange={setFirstWhat}
+              options={FIRST_EXPENSE_SUGGESTIONS.map((s) => ({ value: s, label: s }))} />
+            <Input placeholder="Or type what it was" value={firstWhat} onChange={setFirstWhat} />
+            <FieldHint>This is already out of the balance you gave us, so your number stays the same.</FieldHint>
           </View>
         );
-
-      case 'first-amount':
-        return <AmountField autoFocus value={firstAmount} onChange={setFirstAmount} symbol={symbol} />;
-
-      case 'first-what':
-        return <NameField autoFocus value={firstWhat} onChange={setFirstWhat}
-          placeholder="Coffee" suggestions={FIRST_EXPENSE_SUGGESTIONS} />;
 
       default:
         return null;
     }
   };
 
-  if (!step) return null;
+  // Optional screens say so on the button instead of blocking.
+  const empty = (step.id === 'pay' && !answers.payAmount) || (step.id === 'bill' && !answers.billAmount) || (step.id === 'account' && !answers.balance);
+  const nextLabel = saving ? 'Saving…'
+    : isLast ? (answers.firstAmount > 0 ? 'Save and open SafeSpend' : 'Open SafeSpend')
+      : empty ? (step.id === 'account' ? 'I’ll add it later' : step.id === 'pay' ? 'No regular pay' : 'Nothing right now')
+        : 'Continue';
 
+  // A shortfall gets the steady picture, never the celebrating one.
   const sceneVariant = reveal.status === 'danger' ? 'steady' : reveal.status === 'caution' ? 'caution' : 'safe';
 
   return (
-    <View style={{ flex: 1, backgroundColor: c('bg'), paddingTop: topInset + 14, paddingBottom: insets.bottom + 16 }}>
-      {/* Progress, chapter and Skip ride above the picture, as on web. */}
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c('bg'), paddingTop: topInset + 8, paddingBottom: insets.bottom + 12 }}>
       <View style={{ paddingHorizontal: 20 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View style={{ flex: 1, flexDirection: 'row', gap: 6 }}>
-            {CHAPTERS.map((name, i) => (
-              <View key={name} style={{ flex: 1, height: 3, borderRadius: 9999, backgroundColor: c('surfaceSecondary'), overflow: 'hidden' }}>
-                {i < step.chapter ? (
-                  <View style={{ width: '100%', height: '100%', backgroundColor: c('primary') }} />
-                ) : i === step.chapter ? (
-                  <Animated.View style={{
-                    width: progressAnim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] }),
-                    height: '100%',
-                    backgroundColor: c('primary'),
-                  }} />
-                ) : null}
-              </View>
-            ))}
-          </View>
-          {/* Persistent, not first-screen-only: someone looking for a way out
-              at screen fourteen looks here, not at the bottom of screen one.
-              Padded to a 44pt target rather than sized to its text. */}
-          {step.kind !== 'compute' ? (
-            <Pressable onPress={skip} accessibilityRole="button" accessibilityLabel="Skip setup"
-              hitSlop={12} style={{ paddingVertical: 12, paddingHorizontal: 4 }}>
-              <Text style={{ color: c('fgMuted'), fontSize: 13 }}>Skip</Text>
+          {index > 0 ? (
+            <Pressable onPress={() => setIndex((i) => i - 1)} disabled={saving} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back" style={{ width: 36, height: 44, marginLeft: -8, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="chevronLeft" size={22} color={c('fg')} />
             </Pressable>
           ) : null}
-        </View>
-        <Text maxFontSizeMultiplier={1.2} style={{
-          marginTop: 8, fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase',
-          fontFamily: ff.semi, color: alpha(c('primary'), 0.75),
-        }}>
-          {CHAPTERS[step.chapter]}
-        </Text>
-      </View>
-
-      {/*
-        The picture, and the values it carries.
-
-        This is the half of the screen the old layout did not have: it opened
-        straight onto a heading and a control, which is a form with a progress
-        bar on top. Height is fixed so the mascot does not change size between
-        screens — the renders came back at differing aspects.
-      */}
-      <View style={{ height: 186, justifyContent: 'center', marginTop: 6 }}>
-        <OnboardingScene stepId={step.id} variant={sceneVariant} height={172} />
-        {chips.slice(0, 2).map((chip, i) => (
           <View
-            key={chip.label}
-            style={{
-              position: 'absolute',
-              left: i === 0 ? 16 : undefined,
-              right: i === 0 ? undefined : 16,
-              top: i === 0 ? 14 : undefined,
-              bottom: i === 0 ? undefined : 14,
-              flexDirection: 'row', alignItems: 'center', gap: 9,
-              backgroundColor: c('surface'), borderRadius: 12, borderWidth: 1, borderColor: c('border'),
-              paddingHorizontal: 11, paddingVertical: 8,
-            }}
+            accessible accessibilityRole="progressbar"
+            accessibilityLabel={`Step ${index + 1} of ${steps.length}, ${CHAPTERS[step.chapter]}`}
+            style={{ flex: 1, height: 4, borderRadius: 9999, backgroundColor: c('surfaceMuted'), overflow: 'hidden' }}
           >
-            <View style={{ width: 3, height: 22, borderRadius: 999, backgroundColor: chip.tone }} />
-            <View>
-              <Text maxFontSizeMultiplier={1.1} style={{ fontSize: 9, letterSpacing: 0.8, textTransform: 'uppercase', color: c('fgMuted') }}>
-                {chip.label}
-              </Text>
-              <Text maxFontSizeMultiplier={1.1} style={[num(600), { fontSize: 13, color: chip.tone, marginTop: 2 }]}>
-                {chip.value}
-              </Text>
-            </View>
+            <Animated.View style={{ width: progressAnim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] }), height: '100%', borderRadius: 9999, backgroundColor: c('primary') }} />
           </View>
-        ))}
+          <Pressable onPress={skip} disabled={saving} accessibilityRole="button" accessibilityLabel="Skip the rest" accessibilityHint="Keeps what you have entered" hitSlop={8} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 }}>
+            <Text style={{ color: c('fgMuted'), fontSize: 13, fontFamily: ff.med }}>Skip</Text>
+          </Pressable>
+        </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: 20, paddingHorizontal: 20 }}>
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20, paddingHorizontal: 20 }}>
         <Rise key={step.id} y={8}>
-          <View style={{ marginBottom: 20 }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 24, fontFamily: ff.bold, letterSpacing: -0.5, color: c('fg') }}>
+          <View style={{ marginTop: 4, marginBottom: 14 }}>
+            <OnboardingScene stepId={step.id} variant={sceneVariant} height={128} />
+          </View>
+          <View style={{ marginBottom: 18 }}>
+            <Text accessibilityRole="header" maxFontSizeMultiplier={1.4} style={{ fontSize: 22, fontFamily: ff.bold, letterSpacing: -0.4, color: c('fg'), textAlign: step.id === 'reveal' ? 'center' : 'left' }}>
               {step.title}
             </Text>
             {step.subtitle ? (
-              <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 13, color: c('fgMuted'), marginTop: 7, lineHeight: 19 }}>
-                {step.subtitle}
-              </Text>
+              <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 6, lineHeight: 21 }}>{step.subtitle}</Text>
             ) : null}
           </View>
           {body()}
         </Rise>
       </ScrollView>
 
-      {/* The compute step advances itself; a button would invite a tap racing
-          the timer. */}
-      {step.kind !== 'compute' ? (
-        <View style={{ flexDirection: 'row', gap: 10, paddingTop: 14, marginTop: 4, paddingHorizontal: 20,
-          // Hairline over the button band, as on web: it marks where the
-          // scrolling content ends rather than letting the last row look cut off.
-          borderTopWidth: 1, borderTopColor: alpha(c('border'), 0.6) }}>
-          {index > 0 ? (
-            <View style={{ flex: 1 }}>
-              <Button block size="lg" variant="outline" onPress={() => setIndex((i) => i - 1)}>Back</Button>
-            </View>
-          ) : null}
-          <View style={{ flex: index > 0 ? 1.4 : 1 }}>
-            <Button block size="lg" onPress={next} disabled={!canContinue}
-              icon={isLast ? 'sparkles' : undefined}>
-              {isLast
-                ? (numOr0(firstAmount) > 0 ? 'Save and finish' : 'Skip for now')
-                : step.id === 'income' ? 'See what that means'
-                : 'Continue'}
-            </Button>
-          </View>
-        </View>
-      ) : null}
-      {/* The first-screen-only skip link is gone: Skip is now a persistent
-          header control, where someone who wants out on screen fourteen will
-          actually look for it. */}
-    </View>
+      <View style={{ paddingTop: 12, paddingHorizontal: 20, gap: 8, borderTopWidth: 1, borderTopColor: alpha(c('border'), 0.6) }}>
+        {error ? <FieldHint error>{error}</FieldHint> : null}
+        <Button block size="lg" variant={empty ? 'outline' : 'primary'} onPress={next} disabled={saving}>{error ? 'Try again' : nextLabel}</Button>
+        {error && refused ? <Button block variant="ghost" onPress={() => finish(step.id, true)} disabled={saving}>Open SafeSpend without this</Button> : null}
+      </View>
+    </KeyboardAvoidingView>
   );
-}
-
-function Row({ label, value, tone }) {
-  return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-      <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 13, color: c('fgMuted') }}>{label}</Text>
-      <Text maxFontSizeMultiplier={1.3} style={[num(600), { fontSize: 13, color: tone || c('fg') }]}>{value}</Text>
-    </View>
-  );
-}
-
-/** The deadline a goal seeded here will actually be written with. */
-function goalDeadline(months) {
-  const d = new Date();
-  d.setMonth(d.getMonth() + months);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-/** Next occurrence of a day-of-month, as YYYY-MM-DD, clamped to month length. */
-function nextDue(day) {
-  const now = new Date();
-  const d = Math.min(Math.max(1, Math.floor(day) || 1), 31);
-  let year = now.getFullYear();
-  let month = now.getMonth();
-  if (d <= now.getDate()) {
-    month += 1;
-    if (month > 11) { month = 0; year += 1; }
-  }
-  const clamped = Math.min(d, new Date(year, month + 1, 0).getDate());
-  return `${year}-${String(month + 1).padStart(2, '0')}-${String(clamped).padStart(2, '0')}`;
 }

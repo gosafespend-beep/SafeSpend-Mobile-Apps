@@ -1,70 +1,56 @@
-// Generates plain-language money insights from the dashboard aggregate. Beyond
-// the basics (savings rate, over-budget, dominance) it now uses trailing history
-// and the pace signal for genuinely useful, personal callouts: on-pace-to-
-// overspend, month-over-month trend, and category spikes vs. the user's own norm.
+/**
+ * Plain sentences about this month for Home, from the same figures Home shows.
+ * Each one says what happened and, where there is one, the number behind it.
+ * Problems first, three at most.
+ */
 export function generateInsights(d) {
   if (!d) return [];
-  const out = [];
   const {
     totalIncome = 0, totalExpenses = 0, net = 0, categories = [],
     prevMonthExpenses = 0, categoryBaselines = {}, available,
   } = d;
+  const out = [];
+  const add = (type, title, message) => out.push({ type, title, message });
 
-  // Pace / cash-flow — the most actionable, so it leads.
-  if (available && available.onPaceToOverspend) {
-    out.push({ type: 'warning', title: 'On pace to overspend', message: 'At your usual rate you’ll run short before month-end — ease off a little.' });
+  if (available?.onPaceToOverspend) {
+    add('warning', 'You may run short', 'At your usual pace, the money runs out before the month does.');
+  }
+  // Mid-month this is only news once all the pay expected has arrived.
+  if (totalIncome > 0 && net < 0 && !available?.expectedIncomeThisMonth) {
+    add('warning', 'More out than in', 'You have spent more than you earned this month.');
   }
 
-  // Spent more than earned this period.
-  if (totalIncome > 0 && net < 0) {
-    out.push({ type: 'warning', title: 'Overspending', message: 'You spent more than you earned this period.' });
-  }
+  categories.filter((k) => k.budget > 0).forEach((k) => {
+    const pct = Math.round((k.total / k.budget) * 100);
+    if (k.total > k.budget) add('warning', `${k.name} is over budget`, `You have used ${pct}% of this month’s limit.`);
+    else if (k.total === k.budget) return; // a fixed cost paid in full is not news
+    else if (pct > 80) add('info', `${k.name} is close to its limit`, `You have used ${pct}% of it.`);
+  });
 
-  // Month-over-month spending trend.
   if (prevMonthExpenses > 0 && totalExpenses > 0) {
-    const chg = ((totalExpenses - prevMonthExpenses) / prevMonthExpenses) * 100;
-    if (chg >= 15) out.push({ type: 'info', title: 'Spending up', message: `You’re spending ${Math.round(chg)}% more than last month so far.` });
-    else if (chg <= -15) out.push({ type: 'success', title: 'Spending down', message: `You’re spending ${Math.abs(Math.round(chg))}% less than last month — nice.` });
+    const change = Math.round(((totalExpenses - prevMonthExpenses) / prevMonthExpenses) * 100);
+    if (change >= 15) add('info', 'Spending is up', `${change}% more than by this day last month.`);
+    else if (change <= -15) add('success', 'Spending is down', `${-change}% less than by this day last month.`);
   }
 
-  // Category spike vs the user's own trailing average.
-  categories.forEach((cat) => {
-    const base = categoryBaselines[cat.name];
-    if (base && base > 5 && cat.total > base * 1.5) {
-      const over = Math.round(((cat.total - base) / base) * 100);
-      out.push({ type: 'info', title: `${cat.name} spike`, message: `${cat.name} is ${over}% above your usual monthly average.` });
+  categories.forEach((k) => {
+    const usual = categoryBaselines[k.name];
+    // Small change always swings a lot; leave out anything under 5% of spending.
+    if (usual > 0 && k.total > usual * 1.5 && k.total > totalExpenses * 0.05) {
+      add('info', `More on ${k.name} than usual`, `${Math.round(((k.total - usual) / usual) * 100)}% above your normal month.`);
     }
   });
 
-  // Budgets.
-  categories.forEach((cat) => {
-    if (cat.budget > 0) {
-      if (cat.total > cat.budget) out.push({ type: 'warning', title: `${cat.name} over budget`, message: `Spent over your ${cat.name} limit.` });
-      else if (cat.total > 0.8 * cat.budget) out.push({ type: 'info', title: `${cat.name} near limit`, message: `You’re at ${Math.round((cat.total / cat.budget) * 100)}% of your ${cat.name} budget.` });
-    }
-  });
-
-  // Savings rate.
-  if (totalIncome > 0) {
-    const rate = (net / totalIncome) * 100;
-    if (rate >= 20) out.push({ type: 'success', title: 'Healthy savings', message: `You saved ${Math.round(rate)}% of your income — great work.` });
-    else if (rate >= 0 && rate < 10) out.push({ type: 'info', title: 'Low savings', message: 'Aim to keep at least 10% of your income.' });
-  } else if (totalExpenses > 0) {
-    out.push({ type: 'tip', title: 'Log your income', message: 'Add income to see your true savings rate.' });
+  if (totalIncome > 0 && net / totalIncome >= 0.2) {
+    add('success', 'You are keeping plenty', `${Math.round((net / totalIncome) * 100)}% of this month’s income is still yours.`);
+  } else if (!totalIncome && totalExpenses > 0 && !available?.expectedIncomeThisMonth) {
+    add('tip', 'Add your income', 'Then you can see how much of it you keep.');
   }
 
-  // Category dominance.
-  if (totalExpenses > 0 && categories.length) {
-    const top = categories[0];
-    const share = (top.total / totalExpenses) * 100;
-    if (share >= 40) out.push({ type: 'info', title: `${top.name} dominates`, message: `${top.name} is ${Math.round(share)}% of your spending.` });
-  }
-
-  // Dedup by title, surface warnings first, cap at 4.
   const seen = new Set();
   const rank = { warning: 0, info: 1, success: 2, tip: 3 };
   return out
-    .filter((o) => (seen.has(o.title) ? false : (seen.add(o.title), true)))
-    .sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9))
-    .slice(0, 4);
+    .filter((o) => !seen.has(o.title) && seen.add(o.title))
+    .sort((a, b) => rank[a.type] - rank[b.type])
+    .slice(0, 3);
 }

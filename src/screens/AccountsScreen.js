@@ -1,125 +1,87 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ActivityIndicator, Alert } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { c, hsl, ff, num, shadow } from '../theme/tokens';
-import { SectionHeader, Button, Icon } from '../components';
-import { Reveal } from '../components/motion';
-import { money } from '../lib/format';
-import { supabase } from '../lib/supabase';
-import { useAccounts } from '../hooks/useAccounts';
+import { View, Text } from 'react-native';
+import { c, hsl, ff } from '../theme/tokens';
+import { SectionHeader, Button, Card, LinkButton, ListRow } from '../components';
+import { Hero, HeroAmount, Facts } from '../components/Hero';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { ScreenSkeleton } from '../components/Skeleton';
+import ActionSheet from '../components/ActionSheet';
+import { money } from '../lib/format';
+import { supabase } from '../lib/supabase';
+import { mustSucceed } from '../lib/query';
+import { confirmDelete } from '../lib/confirm';
+import { typeLabel } from '../lib/accountTypes';
+import { useAccounts } from '../hooks/useAccounts';
 import { useSettings } from '../contexts/SettingsContext';
+import { useEntitlement } from '../contexts/EntitlementContext';
 import { useFx } from '../contexts/FxContext';
 import AccountSheet from '../sheets/AccountSheet';
 import TransferSheet from '../sheets/TransferSheet';
-import ActionSheet from '../components/ActionSheet';
+
+export const deleteAccount = (a, done) => confirmDelete({
+  title: `Delete ${a.name}?`,
+  message: 'Its balance and transfers are removed. Spending and income stay in Activity, without an account. This can’t be undone.',
+  run: () => mustSucceed(supabase.rpc('delete_account_cascade', { p_account_id: a.id })),
+  done,
+});
 
 export default function AccountsScreen({ onOpen }) {
-  const { data, loading, error, reload } = useAccounts();
+  const { data, error, reload } = useAccounts();
   const { settings } = useSettings();
   const { hasRate } = useFx();
-  const m = (n) => money(n, { currency: settings.currency });        // display currency
-  const ma = (acc) => money(acc.balance, { currency: acc.currency }); // account's own currency
-  const [sheet, setSheet] = useState(false);
-  const [editAcct, setEditAcct] = useState(null);
-  const [transferOpen, setTransferOpen] = useState(false);
-  const [menuAcct, setMenuAcct] = useState(null);
+  const { requireWrite } = useEntitlement();
+  const [sheet, setSheet] = useState(null); // { editing } | 'transfer'
+  const [menu, setMenu] = useState(null);
+  const m = (n) => money(n, { currency: settings.currency });
 
-  const onLong = (acc) => setMenuAcct(acc);
-  const confirmDelete = (acc) =>
-    Alert.alert('Delete account?', 'The account is removed. Its transactions are kept but unlinked.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete', style: 'destructive', onPress: async () => {
-          const { error: e } = await supabase.rpc('delete_account_cascade', { p_account_id: acc.id });
-          if (e) Alert.alert('Could not delete', e.message); else reload();
-        },
-      },
-    ]);
-
-  if (error && !data) return <ErrorState onRetry={reload} />;
-  if (!data) return <ScreenSkeleton />;
+  if (!data) return error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton />;
 
   const { accounts, netAssets, netLiabs, netWorth, multiCurrency } = data;
   const approx = multiCurrency ? '≈ ' : '';
-  // Currencies we can't actually convert — totals treat them 1:1, so say so.
-  const unconvertible = [...new Set(accounts.filter((a) => a.isActive && !hasRate(a.currency)).map((a) => a.currency))];
+  // Totals can only add these up one to one, so say so.
+  const noRate = [...new Set(accounts.filter((a) => a.isActive && !hasRate(a.currency)).map((a) => a.currency))];
+  const edit = (editing) => requireWrite('account', () => setSheet({ editing }));
+
+  if (!accounts.length) {
+    return (
+      <>
+        <EmptyState mascot="wallet" title="No accounts yet" message="Add the account or cash you spend from. Safe to Spend starts from its balance." actionLabel="Add an account" onAction={() => edit(null)} />
+        <AccountSheet open={!!sheet} editing={null} onClose={() => setSheet(null)} />
+      </>
+    );
+  }
 
   return (
     <View style={{ padding: 14, paddingBottom: 28, gap: 12 }}>
-      {/* Net worth hero */}
-      <View style={{ borderRadius: 14, borderWidth: 1, borderColor: c('primary', 0.25), padding: 18, overflow: 'hidden' }}>
-        <LinearGradient colors={[c('primary', 0.12), 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-        <Text style={{ fontSize: 10, fontFamily: ff.semi, letterSpacing: 0.8, textTransform: 'uppercase', color: c('fgMuted') }}>Total balance</Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.3} style={[num(700), { fontSize: 30, color: c('fg'), letterSpacing: -0.45, marginTop: 4 }]}>{`${approx}${m(netWorth)}`}</Text>
-        {multiCurrency ? <Text style={{ fontSize: 10, color: c('fgMuted'), marginTop: 2 }}>{`Converted to ${settings.currency}`}</Text> : null}
-        {unconvertible.length ? (
-          <Text style={{ fontSize: 10, color: c('warning'), marginTop: 2 }}>{`No exchange rate for ${unconvertible.join(', ')} yet — those amounts are not converted.`}</Text>
-        ) : null}
-        <View style={{ flexDirection: 'row', gap: 14, marginTop: 14 }}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 10, color: c('fgMuted'), letterSpacing: 0.5, textTransform: 'uppercase' }}>Assets</Text>
-            <Text style={[num(600), { fontSize: 14, color: c('income'), marginTop: 2 }]}>{`${approx}${m(netAssets)}`}</Text>
-          </View>
-          <View style={{ width: 1, backgroundColor: c('border', 0.5) }} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 10, color: c('fgMuted'), letterSpacing: 0.5, textTransform: 'uppercase' }}>Liabilities</Text>
-            <Text style={[num(600), { fontSize: 14, color: c('expense'), marginTop: 2 }]}>{`${approx}${m(netLiabs)}`}</Text>
-          </View>
-        </View>
-      </View>
+      <Hero>
+        <HeroAmount label={netLiabs > 0 ? 'In your accounts, after cards' : 'In your accounts'} value={netWorth} format={(n) => `${approx}${m(n)}`} note={multiCurrency ? `Converted to ${settings.currency} at today’s rate.` : null} />
+        {netLiabs > 0 ? <Facts style={{ marginTop: 8 }} items={[{ label: 'You have', value: `${approx}${m(netAssets)}` }, { label: 'You owe on cards', value: `${approx}${m(netLiabs)}` }]} /> : null}
+        {noRate.length ? <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('warning'), marginTop: 6 }}>{`We have no exchange rate for ${noRate.join(', ')}, so this total is not exact.`}</Text> : null}
+      </Hero>
 
-      <SectionHeader title="Accounts" action={<Pressable hitSlop={8} onPress={() => setSheet(true)}><Text style={{ color: c('primary'), fontSize: 12, fontFamily: ff.med }}>+ Add account</Text></Pressable>} />
+      <SectionHeader title="Accounts" action={<LinkButton icon="plus" onPress={() => edit(null)}>Add an account</LinkButton>} />
+      <Card padded={false}>
+        {accounts.map((a, i) => (
+          <ListRow
+            key={a.id} icon={a.icon} iconColor={hsl(a.color)} title={a.name}
+            subtitle={[typeLabel(a.type), a.currency !== settings.currency ? a.currency : null].filter(Boolean).join(' · ')}
+            right={money(a.credit ? Math.abs(a.balance) : a.balance, { currency: a.currency })}
+            rightSub={a.credit ? (a.balance < 0 ? 'paid ahead' : 'owed') : undefined}
+            accent={!a.credit && a.balance < 0 ? 'problem' : undefined}
+            onPress={() => onOpen && onOpen(a)} menu={() => setMenu(a)} last={i === accounts.length - 1}
+          />
+        ))}
+      </Card>
 
-      {accounts.length === 0 ? (
-        <EmptyState
-          icon="wallet"
-          title="No accounts yet"
-          message="Add your cash, bank or card accounts to track balances and net worth."
-          actionLabel="Add account"
-          onAction={() => setSheet(true)}
-        />
-      ) : (
-        accounts.map((acc, i) => (
-          <Reveal key={acc.id} delay={i * 40}>
-          <Pressable onPress={() => onOpen && onOpen(acc)} onLongPress={() => onLong(acc)} delayLongPress={300} style={({ pressed }) => [{ backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, padding: 16, ...shadow(1) }, pressed && { backgroundColor: c('surfaceHover') }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: hsl(acc.color, 0.18), alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name={acc.icon} size={20} color={hsl(acc.color)} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 14, fontFamily: ff.semi, color: c('fg') }}>{acc.name}</Text>
-                <Text style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }}>{acc.currency && acc.currency !== settings.currency ? `${acc.type} · ${acc.currency}` : acc.type}</Text>
-                {acc.credit && acc.balance < 0 ? (
-                  <Text style={{ fontSize: 10.5, color: c('warning'), marginTop: 2 }}>Balance looks negative — long-press → Edit and re-enter the amount owed.</Text>
-                ) : null}
-              </View>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.3} style={[num(700), { fontSize: 16, color: acc.credit ? c('expense') : c('fg') }]}>{ma(acc)}</Text>
-            </View>
-          </Pressable>
-          </Reveal>
-        ))
-      )}
+      {accounts.length > 1 ? <Button block variant="outline" icon="arrowUpDown" onPress={() => requireWrite('transfer', () => setSheet('transfer'))}>Move money between accounts</Button> : null}
 
-      {accounts.length >= 2 ? (
-        <Button block variant="outline" icon="arrowUpDown" style={{ marginTop: 4 }} onPress={() => setTransferOpen(true)}>Transfer between accounts</Button>
-      ) : null}
-
-      <AccountSheet open={sheet} onClose={() => setSheet(false)} onSaved={reload} />
-      <AccountSheet open={!!editAcct} editing={editAcct} onClose={() => setEditAcct(null)} onSaved={reload} />
-      <TransferSheet open={transferOpen} accounts={accounts} onClose={() => setTransferOpen(false)} onSaved={reload} />
-      <ActionSheet
-        open={!!menuAcct}
-        title={menuAcct?.name}
-        subtitle={menuAcct ? m(menuAcct.balance) : undefined}
-        onClose={() => setMenuAcct(null)}
-        options={menuAcct ? [
-          { label: 'Edit account', icon: 'pencil', onPress: () => setEditAcct(menuAcct) },
-          { label: 'Delete account', icon: 'trash', destructive: true, onPress: () => confirmDelete(menuAcct) },
-        ] : []}
-      />
+      <AccountSheet open={!!sheet && sheet !== 'transfer'} editing={sheet?.editing || null} onClose={() => setSheet(null)} />
+      <TransferSheet open={sheet === 'transfer'} accounts={accounts} onClose={() => setSheet(null)} />
+      <ActionSheet open={!!menu} title={menu?.name} onClose={() => setMenu(null)} options={menu ? [
+        { label: 'Edit', icon: 'pencil', onPress: () => edit(menu) },
+        { label: 'Delete', icon: 'trash', destructive: true, onPress: () => deleteAccount(menu) },
+      ] : []} />
     </View>
   );
 }

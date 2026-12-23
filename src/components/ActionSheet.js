@@ -1,7 +1,8 @@
 import React from 'react';
 import { View, Text, Pressable, Modal, Animated } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { c, alpha, ff, shadow } from '../theme/tokens';
+import { c, ff, shadow } from '../theme/tokens';
 import { Icon } from './index';
 import { useSheetDrag } from './useSheetDrag';
 
@@ -15,6 +16,7 @@ import { useSheetDrag } from './useSheetDrag';
  * follow-up sheet/alert opened by the action never collides with this one.
  */
 export default function ActionSheet({ open, title, subtitle, options = [], onClose, bottomInset = 0 }) {
+  const insets = useSafeAreaInsets();
   const { translateY, panHandlers } = useSheetDrag(onClose);
   const run = (opt) => {
     Haptics.selectionAsync().catch(() => {});
@@ -25,14 +27,14 @@ export default function ActionSheet({ open, title, subtitle, options = [], onClo
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-        <Pressable onPress={onClose} accessibilityLabel="Close menu" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)' }} />
-        <Animated.View {...panHandlers} style={{ transform: [{ translateY }], backgroundColor: c('surfaceElevated'), borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 12, paddingHorizontal: 14, paddingBottom: 14 + bottomInset, ...shadow(3) }}>
+        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close menu" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)' }} />
+        <Animated.View {...panHandlers} style={{ transform: [{ translateY }], backgroundColor: c('surfaceElevated'), borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 12, paddingHorizontal: 14, paddingBottom: 14 + Math.max(bottomInset, insets.bottom), ...shadow(3) }}>
           <View style={{ width: 38, height: 4, borderRadius: 9999, backgroundColor: c('fgMuted'), opacity: 0.4, alignSelf: 'center', marginBottom: 10 }} />
 
           {title ? (
             <View style={{ alignItems: 'center', paddingBottom: 10 }}>
-              <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }} numberOfLines={1}>{title}</Text>
-              {subtitle ? <Text style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }} numberOfLines={1}>{subtitle}</Text> : null}
+              <Text accessibilityRole="header" style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }} numberOfLines={1}>{title}</Text>
+              {subtitle ? <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }} numberOfLines={1}>{subtitle}</Text> : null}
             </View>
           ) : null}
 
@@ -45,6 +47,7 @@ export default function ActionSheet({ open, title, subtitle, options = [], onClo
                   onPress={() => run(opt)}
                   accessibilityRole="button"
                   accessibilityLabel={opt.label}
+                  accessibilityState={opt.selected == null ? undefined : { selected: !!opt.selected }}
                   style={({ pressed }) => [
                     { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16, minHeight: 52, borderBottomWidth: i < options.length - 1 ? 1 : 0, borderBottomColor: c('border', 0.4) },
                     pressed && { backgroundColor: c('surfaceHover') },
@@ -56,7 +59,7 @@ export default function ActionSheet({ open, title, subtitle, options = [], onClo
                     </View>
                   ) : null}
                   <Text style={{ flex: 1, fontSize: 15, fontFamily: ff.med, color: tone }}>{opt.label}</Text>
-                  {opt.value ? <Text style={{ fontSize: 13, color: c('fgMuted') }}>{opt.value}</Text> : null}
+                  {opt.value ? <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{opt.value}</Text> : null}
                   {opt.selected ? <Icon name="check" size={16} color={c('primary')} stroke={2.5} /> : null}
                 </Pressable>
               );

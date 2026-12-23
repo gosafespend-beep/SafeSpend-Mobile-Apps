@@ -1,14 +1,16 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, ScrollView, BackHandler, ActivityIndicator, RefreshControl, Alert, AppState, Linking, Modal, Pressable } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NavigationContainer, DefaultTheme, useNavigation, useIsFocused } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, useNavigation, useIsFocused, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { c, currentThemeMode } from '../theme/tokens';
 import { Header, TabBar, Fab, Icon } from '../components';
 import ProductTour from '../components/ProductTour';
 import Coachmark from '../components/Coachmark';
+import StatusStrip from '../components/StatusStrip';
+import { ErrorState } from '../components/ErrorState';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
@@ -19,9 +21,14 @@ import { useToast } from '../contexts/ToastContext';
 import { useAttention } from '../contexts/AttentionContext';
 import { useFx } from '../contexts/FxContext';
 import { supabase } from '../lib/supabase';
+import { failureText } from '../lib/confirm';
 import { processDueRecurring } from '../lib/recurring';
 import { duplicateLastTransaction } from '../lib/dataManagement';
-import { syncNotifications, checkBudgetAlerts, cancelActivationNudge } from '../lib/notifications';
+import { syncNotifications, checkBudgetAlerts, scheduleActivationNudge, cancelActivationNudge, onNotificationTap } from '../lib/notifications';
+import { settleReads, netStatus } from '../lib/query';
+import { buildSeed, saveSeed, addStandardCategories } from '../lib/onboardingSeed';
+import { toUsd } from '../lib/fx';
+import { onFabScroll, showFab } from '../lib/fabScroll';
 import { checkProactiveAlerts } from '../lib/proactive';
 import { flushQueue } from '../lib/writeQueue';
 import { track, flushAnalytics } from '../lib/analytics';
@@ -38,17 +45,15 @@ import GoalsScreen from '../screens/GoalsScreen';
 import GoalDetailScreen from '../screens/GoalDetailScreen';
 import DebtScreen from '../screens/DebtScreen';
 import DebtDetailScreen from '../screens/DebtDetailScreen';
-import BillCalendarScreen from '../screens/BillCalendarScreen';
+import UpcomingScreen from '../screens/UpcomingScreen';
+import SafeToSpendScreen from '../screens/SafeToSpendScreen';
 import CategoriesScreen from '../screens/CategoriesScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import NotificationsScreen from '../screens/NotificationsScreen';
 import PaywallScreen from '../screens/PaywallScreen';
-import StatesScreen from '../screens/StatesScreen';
 import SearchScreen from '../screens/SearchScreen';
-import RecurringScreen from '../screens/RecurringScreen';
 import NetWorthScreen from '../screens/NetWorthScreen';
 import AnnualBudgetScreen from '../screens/AnnualBudgetScreen';
-import SubscriptionsScreen from '../screens/SubscriptionsScreen';
 import CoachScreen from '../screens/CoachScreen';
 import TransactionDetailScreen from '../screens/TransactionDetailScreen';
 import AuthScreen from '../screens/AuthScreen';
@@ -63,6 +68,14 @@ import ImportMessageSheet from '../sheets/ImportMessageSheet';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+const navRef = createNavigationContainerRef();
+
+const TAB_ROUTES = ['home', 'log', 'budget', 'reports', 'more'];
+/** Go to a screen by name from anywhere, whether it is a tab or a pushed page. */
+const goTo = (navigation, route) => (TAB_ROUTES.includes(route) ? navigation.navigate('tabs', { screen: route }) : navigation.navigate(route));
+
+// Opening the Add form from outside the tabs (a tapped reminder).
+let openAdd = null;
 
 /**
  * Shell — custom app chrome for one screen: Header on top, and (by default)
@@ -78,8 +91,8 @@ function Shell({ title, showLogo = false, back = false, fabClearance = false, sc
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = useCallback(() => {
     setRefreshing(true);
-    bump(); // hooks refetch in place
-    setTimeout(() => { setRefreshing(false); haptics.success(); }, 900);
+    // Spins until the reads are really done, and only a real refresh feels like one.
+    settleReads(bump).then((ok) => { setRefreshing(false); if (ok) haptics.success(); });
   }, [bump]);
 
   return (
@@ -93,6 +106,7 @@ function Shell({ title, showLogo = false, back = false, fabClearance = false, sc
         onBell={() => navigation.navigate('attention')}
         bellCount={attentionCount}
       />
+      <StatusStrip />
       {scroll ? (
         <ScrollView
           style={{ flex: 1 }}
@@ -107,6 +121,8 @@ function Shell({ title, showLogo = false, back = false, fabClearance = false, sc
           contentContainerStyle={{ flexGrow: 1, paddingBottom: (fabClearance ? 96 : 24) + insets.bottom }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          onScroll={fabClearance ? onFabScroll : undefined}
+          scrollEventThrottle={32}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c('primary')} colors={[c('primary')]} />}
         >
           {children}
@@ -147,14 +163,21 @@ function TabsScreen() {
   const onFirstSaveCheck = useCallback(async () => {
     try {
       const logged = await AsyncStorage.getItem('first_txn_logged');
-      if (logged == null) {
-        await AsyncStorage.setItem('first_txn_logged', 'true');
-        cancelActivationNudge();
-        track('first_transaction');
-        celebrate('First transaction logged! 🎉'); // the habit begins
-      }
+      if (logged != null || !session?.user) return;
+      cancelActivationNudge();
+      // The flag lives on this phone, so on a new one ask the server whether
+      // there was anything before. If it can't say, check again after the next.
+      const before = new Date(Date.now() - 5 * 60000).toISOString();
+      const older = await Promise.all(['expenses', 'incomes'].map((t) => supabase.from(t).select('id', { count: 'exact', head: true }).eq('user_id', session.user.id).lt('created_at', before)));
+      if (older.some((r) => r.error)) return;
+      await AsyncStorage.setItem('first_txn_logged', 'true');
+      if (older.some((r) => r.count > 0)) return;
+      track('first_transaction');
+      celebrate('That’s your first one. Safe to Spend is up to date.');
     } catch { /* best-effort */ }
-  }, []);
+  }, [session?.user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { openAdd = () => { setAddMode(undefined); setSheetOpen(true); }; return () => { openAdd = null; }; }, []);
 
   // Deep links: launcher shortcuts (safespend://add|scan) open the Add sheet, and
   // a shared transaction message (Messages → Share → SafeSpend, rewritten natively
@@ -205,7 +228,7 @@ function TabsScreen() {
       bump();
       show(`Repeated “${label}” with today’s date`, { icon: 'plus' });
     } catch (e) {
-      Alert.alert('Could not repeat', e.message);
+      Alert.alert('Not added', failureText(e));
     }
   };
 
@@ -219,7 +242,7 @@ function TabsScreen() {
           state: (e) => {
             tabNavRef.current = navigation;
             const s = e.data.state;
-            if (s) setActiveTab(s.routeNames[s.index]);
+            if (s) { setActiveTab(s.routeNames[s.index]); showFab(); }
           },
         })}
         tabBar={(props) => (
@@ -232,7 +255,7 @@ function TabsScreen() {
       >
         <Tab.Screen name="home">
           {({ navigation }) => (
-            <Shell title="Safe Spend" showLogo fabClearance>
+            <Shell title="SafeSpend" showLogo fabClearance>
               <DashboardScreen
                 onOpenTxn={(t) => navigation.navigate('txn', { data: t })}
                 onGoTab={(t) => navigation.navigate(t)}
@@ -243,7 +266,7 @@ function TabsScreen() {
         </Tab.Screen>
         <Tab.Screen name="log">
           {({ navigation }) => (
-            <Shell title="Transactions" fabClearance scroll={false}>
+            <Shell title="Activity" fabClearance scroll={false}>
               <LogScreen
                 onOpenTxn={(t) => navigation.navigate('txn', { data: t })}
                 onSearch={() => navigation.navigate('search')}
@@ -269,7 +292,7 @@ function TabsScreen() {
           {({ navigation }) => (
             <Shell title="More">
               <MoreScreen
-                onNavigate={(id) => navigation.navigate(id === 'preferences' ? 'profile' : id)}
+                onNavigate={(id) => navigation.navigate(id)}
                 onSignOut={() => supabase.auth.signOut()}
               />
             </Shell>
@@ -279,14 +302,14 @@ function TabsScreen() {
       {activeTab !== 'more' ? <Fab onPress={() => { dismissCoach(); requireWrite('add_txn', () => setSheetOpen(true)); }} onLongPress={() => requireWrite('add_txn', repeatLast)} bottom={92 + insets.bottom} /> : null}
       <Coachmark
         visible={!coachSeen && activeTab === 'home' && !sheetOpen}
-        text="Tap + to log your first expense and see what’s safe to spend."
+        text="Tap + when you spend something. Your number updates straight away."
         onDismiss={dismissCoach}
         bottom={92 + insets.bottom + 60}
       />
       <AddSheet
         open={sheetOpen}
         onClose={() => { setSheetOpen(false); setAddMode(undefined); }}
-        onSaved={() => { bump(); show('Transaction saved'); onFirstSaveCheck(); }}
+        onSaved={() => { bump(); show('Saved'); onFirstSaveCheck(); }}
         bottomInset={insets.bottom}
         initialMode={addMode}
       />
@@ -294,7 +317,7 @@ function TabsScreen() {
         open={importOpen}
         initialText={importText}
         onClose={() => { setImportOpen(false); setImportText(''); }}
-        onSaved={() => { bump(); show('Transaction saved'); onFirstSaveCheck(); }}
+        onSaved={() => { bump(); show('Saved'); onFirstSaveCheck(); }}
         bottomInset={insets.bottom}
       />
     </View>
@@ -303,7 +326,6 @@ function TabsScreen() {
 
 /** Root stack: tabs at the bottom, sub/detail screens pushed with native transitions. */
 function AppNavigator({ replayTour }) {
-  const { bump } = useRefresh();
   return (
     <Stack.Navigator
       initialRouteName="tabs"
@@ -328,15 +350,26 @@ function AppNavigator({ replayTour }) {
       </Stack.Screen>
       <Stack.Screen name="debts">
         {({ navigation }) => (
-          <Shell title="Debt tracker" back>
+          <Shell title="Debts" back>
             <DebtScreen onOpen={(d) => navigation.navigate('debt', { data: d })} />
           </Shell>
         )}
       </Stack.Screen>
-      <Stack.Screen name="bills">
-        {() => (
-          <Shell title="Bill calendar" back>
-            <BillCalendarScreen />
+      {/* Bills, recurring and subscriptions were three screens for one question.
+          The old names still arrive from the shared attention rules. */}
+      {['upcoming', 'bills', 'recurring', 'subscriptions'].map((route) => (
+        <Stack.Screen key={route} name={route}>
+          {({ navigation }) => (
+            <Shell title="Upcoming" back>
+              <UpcomingScreen onOpenTxn={(t) => navigation.navigate('txn', { data: t })} />
+            </Shell>
+          )}
+        </Stack.Screen>
+      ))}
+      <Stack.Screen name="safe-to-spend">
+        {({ navigation }) => (
+          <Shell title="How this is worked out" back>
+            <SafeToSpendScreen onNavigate={(r) => goTo(navigation, r)} />
           </Shell>
         )}
       </Stack.Screen>
@@ -358,18 +391,14 @@ function AppNavigator({ replayTour }) {
         {({ navigation }) => (
           <Shell title="Needs attention" back>
             <AttentionScreen
-              onNavigate={(r) => {
-                // Tab destinations live inside the 'tabs' route; others are stack routes.
-                if (['home', 'log', 'budget', 'reports', 'more'].includes(r)) navigation.navigate('tabs', { screen: r });
-                else navigation.navigate(r);
-              }}
+              onNavigate={(r) => goTo(navigation, r)}
             />
           </Shell>
         )}
       </Stack.Screen>
       <Stack.Screen name="profile">
         {({ navigation }) => (
-          <Shell title="Profile & settings" back>
+          <Shell title="Settings" back>
             <ProfileScreen onReplayTour={replayTour} onOpenSub={(id) => navigation.navigate(id)} />
           </Shell>
         )}
@@ -381,91 +410,60 @@ function AppNavigator({ replayTour }) {
           </Shell>
         )}
       </Stack.Screen>
-      <Stack.Screen name="recurring">
-        {() => (
-          <Shell title="Recurring" back>
-            <RecurringScreen />
-          </Shell>
-        )}
-      </Stack.Screen>
       <Stack.Screen name="networth">
-        {() => (
+        {({ navigation }) => (
           <Shell title="Net worth" back>
-            <NetWorthScreen />
+            <NetWorthScreen onNavigate={(r) => goTo(navigation, r)} />
           </Shell>
         )}
       </Stack.Screen>
       <Stack.Screen name="annual">
-        {() => (
-          <Shell title="Annual budget" back>
-            <AnnualBudgetScreen />
-          </Shell>
-        )}
-      </Stack.Screen>
-      <Stack.Screen name="subscriptions">
-        {() => (
-          <Shell title="Subscriptions" back>
-            <SubscriptionsScreen />
+        {({ navigation }) => (
+          <Shell title="Year view" back>
+            <AnnualBudgetScreen onNavigate={(r) => goTo(navigation, r)} />
           </Shell>
         )}
       </Stack.Screen>
       <Stack.Screen name="coach">
-        {() => (
-          <Shell title="AI money coach" back scroll={false}>
-            <CoachScreen />
+        {({ navigation }) => (
+          <Shell title="Money coach" back scroll={false}>
+            <CoachScreen onNavigate={(r) => goTo(navigation, r)} />
           </Shell>
         )}
       </Stack.Screen>
       <Stack.Screen name="paywall">
         {() => (
-          <Shell title="Upgrade" back>
+          <Shell title="Your plan" back>
             <PaywallScreen />
           </Shell>
         )}
       </Stack.Screen>
-      {/*
-        A QA gallery of every loading and empty state, useful while building
-        them and meaningless to a user. Nothing navigates to it, but it was
-        registered unconditionally — so it shipped in the production bundle and
-        stayed reachable by anyone who found the route name through the
-        `safespend://` scheme. Development only now.
-      */}
-      {__DEV__ ? (
-        <Stack.Screen name="states">
-          {() => (
-            <Shell title="States gallery" back>
-              <StatesScreen />
-            </Shell>
-          )}
-        </Stack.Screen>
-      ) : null}
-
       {/* Detail screens */}
       <Stack.Screen name="txn">
         {({ route, navigation }) => (
           <Shell title="Transaction" back>
-            <TransactionDetailScreen txn={route.params?.data} onChanged={bump} onClose={() => navigation.goBack()} />
+            <TransactionDetailScreen txn={route.params?.data} onClose={() => navigation.goBack()} />
           </Shell>
         )}
       </Stack.Screen>
       <Stack.Screen name="account">
-        {({ route }) => (
+        {({ route, navigation }) => (
           <Shell title="Account" back>
-            <AccountDetailScreen account={route.params?.data} onChanged={bump} />
+            <AccountDetailScreen account={route.params?.data} onOpenTxn={(t) => navigation.navigate('txn', { data: t })} onClose={() => navigation.goBack()} />
           </Shell>
         )}
       </Stack.Screen>
       <Stack.Screen name="goal">
-        {({ route }) => (
+        {({ route, navigation }) => (
           <Shell title="Goal" back>
-            <GoalDetailScreen goal={route.params?.data} onChanged={bump} />
+            <GoalDetailScreen goal={route.params?.data} onClose={() => navigation.goBack()} />
           </Shell>
         )}
       </Stack.Screen>
       <Stack.Screen name="debt">
-        {({ route }) => (
+        {({ route, navigation }) => (
           <Shell title="Debt" back>
-            <DebtDetailScreen debt={route.params?.data} onChanged={bump} />
+            <DebtDetailScreen debt={route.params?.data} onClose={() => navigation.goBack()} />
           </Shell>
         )}
       </Stack.Screen>
@@ -476,8 +474,9 @@ function AppNavigator({ replayTour }) {
 export default function RootNavigator() {
   const insets = useSafeAreaInsets();
   const { session, loading: authLoading, mfaRequired, recovery } = useAuth();
-  const { settings, isOnboardingComplete, loading: settingsLoading, completeOnboarding, themeVersion } = useSettings();
-  const { convert } = useFx();
+  const { settings, isOnboardingComplete, loading: settingsLoading, loadFailed, reload: reloadSettings, completeOnboarding, themeVersion } = useSettings();
+  const { convert, hasRate } = useFx();
+  const { celebrate } = useCelebration();
   const { locked: appLocked } = useAppLock();
   const { show: showToast } = useToast();
   const { paywall, dismissPaywall, presentPaywall, canWrite, loading: entLoading } = useEntitlement();
@@ -525,12 +524,15 @@ export default function RootNavigator() {
     const uid = session.user.id;
     const attempt = async () => {
       const n = await flushQueue(uid).catch(() => 0);
-      if (n > 0) { bump(); showToast(`Synced ${n} offline change${n === 1 ? '' : 's'}`, { icon: 'check' }); }
+      if (n > 0) { bump(); showToast(`${n} saved ${n === 1 ? 'entry' : 'entries'} synced`, { icon: 'check' }); }
       flushAnalytics(); // drain any buffered events on the same connectivity moments
     };
     attempt();
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') attempt(); });
-    return () => sub.remove();
+    // ...and the moment a read works again while the app is open.
+    let wasOffline = netStatus.get().offline;
+    const stop = netStatus.subscribe(() => { const { offline } = netStatus.get(); if (wasOffline && !offline) attempt(); wasOffline = offline; });
+    return () => { sub.remove(); stop(); };
   }, [session?.user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!session?.user) return;
@@ -551,113 +553,52 @@ export default function RootNavigator() {
   const dismissTour = () => { setTourOpen(false); AsyncStorage.setItem('pref_tour_seen', 'true').catch(() => {}); };
   const replayTour = () => { track('tour_open'); setTourOpen(true); };
 
-  const handleOnboardingComplete = async ({ currency, accounts, recurringIncome, bill, categories, goal, debt, firstExpense }) => {
-    // Create the starter accounts BEFORE marking onboarding complete, so a failed
-    // insert never lands the user on an empty dashboard they can't re-trigger.
-    if (accounts && accounts.length && session?.user) {
-      const { data: created, error } = await supabase.from('accounts').insert(
-        accounts.map((a) => ({
-          user_id: session.user.id,
-          name: a.name,
-          color: a.color,
-          initial_balance: a.initial_balance,
-          // The preset's real type — NOT a hardcoded 'bank'. computeBalances keys
-          // liquidity and credit-sign handling off this, so getting it wrong here
-          // silently corrupts Safe-to-Spend and net worth from the very first run.
-          type: a.type || 'bank',
-          currency, // denominate first accounts in the currency chosen at onboarding
-        }))
-      ).select('id');
-      if (error) { showToast('Could not create your accounts — retry from Accounts.', { icon: 'x' }); }
-
-      // Seed the recurring income + fixed bill captured during onboarding. These
-      // are what make Safe-to-Spend, the forecast and the coach non-trivial on day
-      // one; without them the projection is flat. Best-effort — a failure here must
-      // never block finishing setup.
-      const accountId = created?.[0]?.id || null;
-      if (recurringIncome) {
-        await supabase.from('recurring_transactions').insert({
-          user_id: session.user.id,
-          ...recurringIncome,
-          account_id: accountId,
-          is_active: true,
-        }).then(({ error: e }) => { if (e && __DEV__) console.warn('[onboarding] income seed:', e.message); });
-      }
-      if (bill) {
-        await supabase.from('bills').insert({
-          user_id: session.user.id,
-          ...bill,
-          // Stamp the onboarding currency. bills.currency is NOT NULL DEFAULT 'USD',
-          // so without this a user who chose KES (or any non-USD) has their very
-          // first bill mislabelled USD, and Safe-to-Spend converts it as though the
-          // amount were dollars — the same mislabelling that plagued legacy rows.
-          currency,
-          frequency: 'monthly',
-          is_active: true,
-        }).then(({ error: e }) => { if (e && __DEV__) console.warn('[onboarding] bill seed:', e.message); });
-      }
-
-      // The first expense, if they logged one. Best-effort like the seeds
-      // above: failing to record it must never block finishing setup.
-      //
-      // This is the step aimed at the actual problem — 34 of 37 accounts have
-      // never recorded a transaction — so it is the one row here whose absence
-      // would matter most.
-      if (firstExpense) {
-        await supabase.from('expenses').insert({
-          user_id: session.user.id,
-          amount: firstExpense.amount,
-          description: firstExpense.description,
-          category: 'Other',
-          date: new Date().toISOString().split('T')[0],
-          account_id: accountId,
-          currency,
-        }).then(({ error: e }) => { if (e && __DEV__) console.warn('[onboarding] first expense:', e.message); });
-
-        // Mark activation here, or onFirstSaveCheck fires first_transaction
-        // again on the NEXT save — double-counting the one metric this whole
-        // change exists to move. Also cancels the "come back and finish" nudge,
-        // which would otherwise chase someone who already started.
-        AsyncStorage.setItem('first_txn_logged', 'true').catch(() => {});
-        cancelActivationNudge();
-      }
-      /*
-       * The categories someone says catch them out become tracked categories,
-       * so the dashboard is about their spending rather than a generic list.
-       * This is what makes the question worth asking -- an answer the product
-       * does not use is worse than no question.
-       */
-      if (categories && categories.length) {
-        await supabase.from('categories').insert(
-          categories.map((name) => ({ user_id: session.user.id, name, type: 'expense' }))
-        ).then(({ error: e }) => { if (e && __DEV__) console.warn('[onboarding] categories:', e.message); });
-      }
-
-      if (goal) {
-        const deadline = new Date();
-        deadline.setMonth(deadline.getMonth() + goal.months);
-        await supabase.from('savings_goals').insert({
-          user_id: session.user.id,
-          name: goal.name,
-          target_amount: goal.target,
-          current_amount: 0,
-          deadline: deadline.toISOString().split('T')[0],
-          currency,
-        }).then(({ error: e }) => { if (e && __DEV__) console.warn('[onboarding] goal:', e.message); });
-      }
-
-      if (debt) {
-        await supabase.from('debts').insert({
-          user_id: session.user.id,
-          name: debt.name,
-          balance: debt.amount,
-          original_amount: debt.amount,
-          currency,
-        }).then(({ error: e }) => { if (e && __DEV__) console.warn('[onboarding] debt:', e.message); });
-      }
+  /*
+   * Save what setup asked for. Everything goes through one builder with a test
+   * on its column names: three of the answers used to be sent with columns that
+   * do not exist, the error was swallowed, and the app celebrated anyway.
+   *
+   * Resolves to { ok, error }. Setup is only marked complete once the rows are
+   * in, and what did save is remembered, so trying again never doubles them.
+   */
+  const seedProgress = useRef({});
+  const handleOnboardingComplete = async (answers, currency, { withoutSaving = false } = {}) => {
+    const uid = session?.user?.id;
+    if (!uid) return { ok: false, error: new Error('Not signed in') };
+    let expenseSaved = false;
+    if (!withoutSaving) {
+      const usd = answers.firstAmount > 0 ? toUsd(answers.firstAmount, currency, { convert, hasRate }) : null;
+      const res = await saveSeed(supabase, buildSeed({ userId: uid, currency, answers, usd }), seedProgress.current);
+      if (!res.ok) return res;
+      expenseSaved = res.expenseSaved;
     }
-    await completeOnboarding(currency);
+    const { error } = await completeOnboarding(currency);
+    if (error) return { ok: false, error };
+    seedProgress.current = {};
+    // So budgets have something to attach to. Never blocks getting in.
+    addStandardCategories(supabase, uid).then((n) => { if (n) bump(); }).catch(() => {});
+    if (expenseSaved) {
+      // Marked here, or the next save would count as the first one again.
+      AsyncStorage.setItem('first_txn_logged', 'true').catch(() => {});
+      cancelActivationNudge();
+      track('first_transaction');
+      haptics.success();
+      celebrate('You’re set up, and your first expense is in.');
+    } else scheduleActivationNudge();
+    return { ok: true };
   };
+
+  // A tapped reminder opens the thing it is about, once there is a screen to open.
+  const [tapped, setTapped] = useState(null);
+  useEffect(() => onNotificationTap(setTapped), []);
+  const ready = signedIn && isOnboardingComplete && !mfaRequired && !appLocked;
+  const openTapped = () => {
+    if (!tapped || !ready || !navRef.isReady()) return;
+    goTo(navRef, tapped.route);
+    if (tapped.add && openAdd) openAdd();
+    setTapped(null);
+  };
+  useEffect(openTapped, [tapped, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const Loading = (
     <View style={{ flex: 1, backgroundColor: c('bg'), alignItems: 'center', justifyContent: 'center' }}>
@@ -682,6 +623,14 @@ export default function RootNavigator() {
   }
   if (mfaRequired) return <MFAScreen topInset={insets.top} />;
   if (settingsLoading) return Loading;
+  // Not knowing whether someone is set up is not the same as knowing they aren't.
+  if (loadFailed) {
+    return (
+      <View style={{ flex: 1, backgroundColor: c('bg'), justifyContent: 'center' }}>
+        <ErrorState onRetry={reloadSettings} title="We couldn’t reach SafeSpend" />
+      </View>
+    );
+  }
   if (!isOnboardingComplete) {
     // If the user came through the pre-auth welcome, currency + intent are already
     // chosen — the post-sign-up setup skips those steps and prefills them.
@@ -713,7 +662,7 @@ export default function RootNavigator() {
   };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer theme={navTheme} ref={navRef} onReady={openTapped}>
       <AppNavigator replayTour={replayTour} />
       <ProductTour open={tourOpen} onClose={dismissTour} />
       {/* Paywall is presented as a modal from anywhere (feature gate, settings,

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, Pressable, ActivityIndicator } from 'react-native';
-import { c, ff, num, glow } from '../theme/tokens';
-import { Button, Icon } from '../components';
+import { View, Text, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { c, ff, num } from '../theme/tokens';
+import { Button, LinkButton } from '../components';
 import { useAuth } from '../contexts/AuthContext';
 
 /**
@@ -20,13 +20,12 @@ export default function MFAScreen({ topInset = 0 }) {
 
   const startChallenge = async () => {
     setLoading(true);
-    setError('');
     const { data, error: fErr } = await getMFAFactors();
     const factor = data?.totp?.find((f) => f.status === 'verified') || data?.totp?.[0];
-    if (fErr || !factor) { setError('No authenticator found for this account.'); setLoading(false); return; }
+    if (fErr || !factor) { setError('We couldn’t check your account. Check your connection and try again.'); setLoading(false); return; }
     setFactorId(factor.id);
     const { data: ch, error: cErr } = await challengeMFA(factor.id);
-    if (cErr || !ch) { setError('Could not start verification. Try again.'); setLoading(false); return; }
+    if (cErr || !ch) { setError('We couldn’t check your account. Check your connection and try again.'); setLoading(false); return; }
     setChallengeId(ch.id);
     setLoading(false);
   };
@@ -40,7 +39,7 @@ export default function MFAScreen({ topInset = 0 }) {
     const { error: vErr } = await verifyMFA(factorId, challengeId, code);
     setVerifying(false);
     if (vErr) {
-      setError('Incorrect code. Please try again.');
+      setError('That code is not right. Codes change every 30 seconds, so use the newest one.');
       setCode('');
       startChallenge();
       return;
@@ -49,41 +48,21 @@ export default function MFAScreen({ topInset = 0 }) {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: c('bg'), paddingTop: topInset + 60, paddingHorizontal: 24 }}>
-      <View style={{ alignItems: 'center', marginBottom: 28 }}>
-        <View style={[{ width: 64, height: 64, borderRadius: 18, marginBottom: 16, backgroundColor: c('primary', 0.18), alignItems: 'center', justifyContent: 'center' }, glow(c('primary'), 0.4)]}>
-          <Icon name="shield" size={28} color={c('primary')} />
-        </View>
-        <Text style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), letterSpacing: -0.3 }}>Two-factor verification</Text>
-        <Text style={{ fontSize: 13, color: c('fgMuted'), marginTop: 6, textAlign: 'center', lineHeight: 19 }}>Enter the 6-digit code from your authenticator app.</Text>
-      </View>
-
-      {loading ? (
-        <ActivityIndicator color={c('primary')} />
-      ) : (
-        <>
-          <TextInput
-            value={code}
-            onChangeText={(t) => setCode(t.replace(/[^0-9]/g, '').slice(0, 6))}
-            placeholder="000000"
-            placeholderTextColor={c('fgMuted')}
-            keyboardType="number-pad"
-            autoFocus
-            maxLength={6}
-            style={[num(700), { height: 64, textAlign: 'center', fontSize: 30, letterSpacing: 10, color: c('fg'), backgroundColor: c('input'), borderWidth: 1, borderColor: error ? c('expense') : c('border'), borderRadius: 14 }]}
-          />
-          {error ? <Text style={{ color: c('expense'), fontSize: 13, fontFamily: ff.med, marginTop: 10, textAlign: 'center' }}>{error}</Text> : null}
-          <View style={{ marginTop: 18 }}>
-            <Button block size="lg" icon="check" onPress={submit} disabled={verifying || code.length < 6}>
-              {verifying ? 'Verifying…' : 'Verify'}
-            </Button>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c('bg') }}>
+      <ScrollView contentContainerStyle={{ paddingTop: topInset + 48, paddingHorizontal: 24, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+        <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), letterSpacing: -0.3 }}>Enter your code</Text>
+        <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 8, marginBottom: 22, lineHeight: 22 }}>Open your authenticator app and enter the 6 digits it shows for SafeSpend.</Text>
+        {loading ? <ActivityIndicator color={c('primary')} /> : (
+          <View style={{ gap: 14 }}>
+            {challengeId ? <TextInput value={code} onChangeText={(t) => setCode(t.replace(/[^0-9]/g, '').slice(0, 6))} accessibilityLabel="6-digit code" placeholder="000000" placeholderTextColor={c('fgMuted')} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus maxLength={6} maxFontSizeMultiplier={1.3}
+              style={[num(700), { height: 64, textAlign: 'center', fontSize: 28, letterSpacing: 10, color: c('fg'), backgroundColor: c('input'), borderWidth: 1, borderColor: error ? c('expense') : c('border'), borderRadius: 14 }]} /> : null}
+            {error ? <Text accessibilityLiveRegion="polite" style={{ color: c('expense'), fontSize: 15, lineHeight: 21, fontFamily: ff.med }}>{error}</Text> : null}
+            {challengeId ? <Button block size="lg" onPress={submit} disabled={verifying || code.length < 6}>{verifying ? 'Checking…' : 'Continue'}</Button>
+              : <Button block size="lg" onPress={() => { setError(''); startChallenge(); }}>Try again</Button>}
           </View>
-        </>
-      )}
-
-      <Pressable onPress={signOut} style={{ marginTop: 22, alignItems: 'center' }}>
-        <Text style={{ color: c('fgMuted'), fontSize: 13, fontFamily: ff.med }}>Sign out</Text>
-      </Pressable>
-    </View>
+        )}
+        <View style={{ marginTop: 24, alignItems: 'center' }}><LinkButton onPress={signOut} tone={c('fgMuted')}>Use another account</LinkButton></View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }

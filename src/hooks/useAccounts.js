@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
+import { queryAll, allRows } from '../lib/query';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -36,11 +37,11 @@ export function useAccounts() {
     if (!user) return;
     setLoading(true); setError(null);
     try {
-      const [accRes, expRes, incRes, xferRes] = await Promise.all([
+      const [accRes, expRes, incRes, xferRes] = await queryAll([
         supabase.from('accounts').select('*').eq('user_id', user.id).order('created_at', { ascending: true }),
-        supabase.from('expenses').select('account_id, amount').eq('user_id', user.id),
-        supabase.from('incomes').select('account_id, amount').eq('user_id', user.id),
-        supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', user.id),
+        allRows(() => supabase.from('expenses').select('account_id, amount').eq('user_id', user.id)),
+        allRows(() => supabase.from('incomes').select('account_id, amount').eq('user_id', user.id)),
+        allRows(() => supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', user.id)),
       ]);
       const next = { accounts: accRes.data || [], expenses: expRes.data || [], incomes: incRes.data || [], transfers: xferRes.data || [] };
       setRaw(next);

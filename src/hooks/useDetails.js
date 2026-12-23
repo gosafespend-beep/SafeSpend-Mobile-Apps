@@ -1,112 +1,111 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { queryAll, queryOne } from '../lib/query';
 import { toLocalISODate } from '../lib/date';
-import { normalizeIcon } from '../lib/icons';
 import { useAuth } from '../contexts/AuthContext';
+import { useRefresh } from '../contexts/RefreshContext';
+import { expenseRow, incomeRow, newestFirst } from '../lib/txnRows';
 
-function monthBounds(d = new Date()) {
-  const start = new Date(d.getFullYear(), d.getMonth(), 1);
-  const end = new Date(d.getFullYear(), d.getMonth() + 1, 1);
-  const iso = toLocalISODate;
-  return { start: iso(start), end: iso(end) };
+/** Load one thing, again after any change, keeping "failed" apart from "empty". */
+function useLoad(read, deps, empty) {
+  const { tick } = useRefresh();
+  const [state, setState] = useState({ data: empty, loading: true, error: null });
+  const load = useCallback(async () => {
+    setState((s) => ({ ...s, loading: true, error: null }));
+    try {
+      const data = await read();
+      setState({ data, loading: false, error: null });
+    } catch (error) { setState((s) => ({ ...s, loading: false, error })); }
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load, tick]);
+  return { ...state, reload: load };
 }
 
-const EXPENSE_ICON = {
-  Groceries: 'shopping', 'Eating out': 'utensils', Transport: 'car', Bills: 'receipt',
-  Utilities: 'zap', 'Subscript.': 'film', Subscriptions: 'film', Fun: 'sparkles',
-};
-
-/** This month's in/out for an account + its recent activity. */
+/** This month in and out for an account, and what happened on it lately. */
 export function useAccountActivity(accountId) {
   const { user } = useAuth();
-  const [data, setData] = useState({ monthIn: 0, monthOut: 0, txns: [], loading: true });
-
-  useEffect(() => {
-    if (!user || !accountId) { setData((d) => ({ ...d, loading: false })); return; }
-    let active = true;
-    (async () => {
-      const { start, end } = monthBounds();
-      const [expRes, incRes, catRes] = await Promise.all([
-        supabase.from('expenses').select('amount, category, note, date').eq('user_id', user.id).eq('account_id', accountId) /* currency-safe: single account, shown in that account's currency */.order('date', { ascending: false }).limit(50),
-        supabase.from('incomes').select('amount, source, note, date').eq('user_id', user.id).eq('account_id', accountId) /* currency-safe: single account, shown in that account's currency */.order('date', { ascending: false }).limit(50),
-        supabase.from('categories').select('name, icon').eq('user_id', user.id),
-      ]);
-      if (!active) return;
-      // Resolve each expense's real category icon (categories are stored by name).
-      const catByName = {};
-      (catRes.data || []).forEach((cat) => { if (cat.name) catByName[cat.name.toLowerCase().trim()] = cat; });
-      const catIcon = (v) => {
-        const rec = catByName[String(v || '').toLowerCase().trim()];
-        return rec ? normalizeIcon(rec.icon) : (EXPENSE_ICON[v] || 'shopping');
+  const uid = user?.id;
+  const { data, ...rest } = useLoad(async () => {
+    if (!uid || !accountId) return null;
+    const now = new Date();
+    const start = toLocalISODate(new Date(now.getFullYear(), now.getMonth(), 1));
+    const end = toLocalISODate(new Date(now.getFullYear(), now.getMonth() + 1, 1));
+    const recent = (q) => q.eq('user_id', uid).eq('account_id', accountId).order('date', { ascending: false }).limit(30);
+    const month = (table) => supabase.from(table).select('amount, account_id').eq('user_id', uid).eq('account_id', accountId).gte('date', start).lt('date', end);
+    const [exp, inc, monthExp, monthInc, catRes, accRes, xferRes] = await queryAll([
+      recent(supabase.from('expenses').select('id, amount, category, note, date, created_at, account_id, is_recurring')),
+      recent(supabase.from('incomes').select('id, amount, source, note, date, created_at, account_id, is_recurring')),
+      month('expenses'),
+      month('incomes'),
+      supabase.from('categories').select('id, name, icon, color').eq('user_id', uid),
+      supabase.from('accounts').select('id, name, currency').eq('user_id', uid),
+      supabase.from('transfers').select('id, from_account_id, to_account_id, amount, to_amount, date, note, created_at').eq('user_id', uid).or(`from_account_id.eq.${accountId},to_account_id.eq.${accountId}`).order('date', { ascending: false }).limit(30),
+    ]);
+    const currencyOf = {}; const nameOf = {};
+    (accRes.data || []).forEach((a) => { currencyOf[a.id] = a.currency; nameOf[a.id] = a.name; });
+    const opts = { categories: catRes.data || [], currencyOf };
+    const sum = (res) => (res.data || []).reduce((s, x) => s + Number(x.amount || 0), 0);
+    // A transfer changes the balance, so it belongs in the account's history.
+    const transfers = (xferRes.data || []).map((t) => {
+      const out = t.from_account_id === accountId;
+      return {
+        id: `t-${t.id}`, type: 'transfer', out, date: t.date, createdAt: t.created_at || '',
+        label: out ? `To ${nameOf[t.to_account_id] || 'another account'}` : `From ${nameOf[t.from_account_id] || 'another account'}`,
+        cat: 'Transfer', amount: Number((out ? t.amount : t.to_amount ?? t.amount) || 0), currency: currencyOf[accountId], icon: 'arrowUpDown', color: null,
       };
-      const inMonth = (x) => x.date >= start && x.date < end;
-      const monthOut = (expRes.data || []).filter(inMonth).reduce((s, e) => s + Number(e.amount || 0), 0);
-      const monthIn = (incRes.data || []).filter(inMonth).reduce((s, i) => s + Number(i.amount || 0), 0);
-      const txns = [
-        ...(expRes.data || []).map((e) => ({ type: 'expense', label: e.note || e.category || 'Expense', amount: Number(e.amount || 0), date: e.date, icon: catIcon(e.category) })),
-        ...(incRes.data || []).map((i) => ({ type: 'income', label: i.note || i.source || 'Income', amount: Number(i.amount || 0), date: i.date, icon: 'wallet' })),
-      ].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8);
-      setData({ monthIn, monthOut, txns, loading: false });
-    })();
-    return () => { active = false; };
-  }, [user, accountId]);
-
-  return data;
+    });
+    return {
+      monthOut: sum(monthExp), monthIn: sum(monthInc),
+      txns: [
+        ...(exp.data || []).map((e) => expenseRow(e, opts)),
+        ...(inc.data || []).map((i) => incomeRow(i, opts)),
+        ...transfers,
+      ].sort(newestFirst).slice(0, 30),
+    };
+  }, [uid, accountId], null);
+  return { monthIn: 0, monthOut: 0, txns: [], ...(data || {}), loaded: !!data, ...rest };
 }
 
+/** Money put toward a goal. Amounts are in the goal's currency. */
 export function useGoalContributions(goalId) {
   const { user } = useAuth();
-  const [rows, setRows] = useState({ items: [], loading: true });
-  useEffect(() => {
-    if (!user || !goalId) { setRows({ items: [], loading: false }); return; }
-    let active = true;
-    (async () => {
-      const { data } = await supabase.from('goal_contributions').select('amount, date, note') /* denominated in the goal's currency; GoalDetailScreen converts to display */.eq('user_id', user.id).eq('goal_id', goalId).order('date', { ascending: false }).limit(50);
-      if (!active) return;
-      setRows({ items: (data || []).map((c) => ({ amount: Number(c.amount || 0), date: c.date, note: c.note || 'Contribution' })), loading: false });
-    })();
-    return () => { active = false; };
-  }, [user, goalId]);
-  return rows;
+  const uid = user?.id;
+  const { data, ...rest } = useLoad(async () => {
+    if (!uid || !goalId) return [];
+    const rows = await queryOne(supabase.from('goal_contributions').select('id, amount, date, note') /* currency-safe: in the goal's currency */
+      .eq('user_id', uid).eq('goal_id', goalId).order('date', { ascending: false }).order('created_at', { ascending: false }).limit(200));
+    return (rows || []).map((x) => ({ id: x.id, amount: Number(x.amount || 0), date: x.date, note: x.note || '' }));
+  }, [uid, goalId], null);
+  return { items: data || [], loaded: !!data, ...rest };
 }
 
+/** Payments made on a debt. Amounts are in the debt's currency. */
 export function useDebtPayments(debtId) {
   const { user } = useAuth();
-  const [rows, setRows] = useState({ items: [], loading: true });
-  useEffect(() => {
-    if (!user || !debtId) { setRows({ items: [], loading: false }); return; }
-    let active = true;
-    (async () => {
-      const { data } = await supabase.from('debt_payments').select('amount, date, note') /* denominated in the debt's currency; DebtDetailScreen converts to display */.eq('user_id', user.id).eq('debt_id', debtId).order('date', { ascending: false }).limit(50);
-      if (!active) return;
-      setRows({ items: (data || []).map((p) => ({ amount: Number(p.amount || 0), date: p.date, note: p.note || 'Payment' })), loading: false });
-    })();
-    return () => { active = false; };
-  }, [user, debtId]);
-  return rows;
+  const uid = user?.id;
+  const { data, ...rest } = useLoad(async () => {
+    if (!uid || !debtId) return [];
+    const rows = await queryOne(supabase.from('debt_payments').select('id, amount, date, note') /* currency-safe: in the debt's currency */
+      .eq('user_id', uid).eq('debt_id', debtId).order('date', { ascending: false }).limit(200));
+    return (rows || []).map((x) => ({ id: x.id, amount: Number(x.amount || 0), date: x.date, note: x.note || '' }));
+  }, [uid, debtId], null);
+  return { items: data || [], loaded: !!data, ...rest };
 }
 
-/** Enrich a list txn (id like "e-<uuid>"/"i-<uuid>") with note + account name. */
+/** The account a transaction belongs to, which list rows only know by id. */
 export function useTransactionDetail(txn) {
   const { user } = useAuth();
-  const [extra, setExtra] = useState({ note: null, account: null });
-  useEffect(() => {
-    if (!user || !txn?.id) return;
-    const [prefix, rawId] = String(txn.id).split(/-(.+)/);
+  const uid = user?.id;
+  const { data, ...rest } = useLoad(async () => {
+    const [prefix, rawId] = String(txn?.id || '').split(/-(.+)/);
     const table = prefix === 'e' ? 'expenses' : prefix === 'i' ? 'incomes' : null;
-    if (!table || !rawId) return;
-    let active = true;
-    (async () => {
-      const { data } = await supabase.from(table).select('note, account_id').eq('id', rawId).maybeSingle();
-      if (!active || !data) return;
-      let account = null;
-      if (data.account_id) {
-        const { data: acc } = await supabase.from('accounts').select('name').eq('id', data.account_id).maybeSingle();
-        account = acc?.name || null;
-      }
-      setExtra({ note: data.note, account });
-    })();
-    return () => { active = false; };
-  }, [user, txn?.id]);
-  return extra;
+    if (!uid || !table || !rawId) return null;
+    const row = await queryOne(supabase.from(table).select('note, account_id, is_recurring').eq('id', rawId).maybeSingle());
+    if (!row) return { gone: true };
+    const account = row.account_id
+      ? await queryOne(supabase.from('accounts').select('name, currency').eq('id', row.account_id).maybeSingle())
+      : null;
+    return { note: row.note, account: account?.name || null, accountId: row.account_id, isRecurring: !!row.is_recurring };
+  }, [uid, txn?.id], null);
+  return { note: null, account: null, ...(data || {}), loaded: !!data, ...rest };
 }

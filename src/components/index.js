@@ -1,12 +1,14 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import { View, Text, Pressable, TextInput, Image, StyleSheet, Animated } from 'react-native';
 import Svg, { Circle, Path, Defs, LinearGradient as SvgLG, Stop } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Icon from './Icon';
-import { c, hsl, alpha, ff, num, R, shadow, glow, motion, TOK } from '../theme/tokens';
+import { c, hsl, alpha, ff, num, numText, R, shadow, glow, motion, TOK } from '../theme/tokens';
+import { fabHidden } from '../lib/fabScroll';
 import { useAnimatedProgress, AnimatedNumber } from './motion';
 import { useReducedMotion } from '../hooks/useReducedMotion';
+import { useMarkDirty } from './formDirty';
 
 const tapHaptic = () => Haptics.selectionAsync().catch(() => {});
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -24,10 +26,10 @@ function usePressScale(to = 0.97) {
 
 export { Icon };
 
-const logo = require('../../assets/logo-shield.png');
+const logo = require('../../assets/gosafespend-icon-transparent.png');
 
 /* ── HEADER ─────────────────────────────────────────────────── */
-export function Header({ title = 'Safe Spend', showLogo = true, onBack, right, topInset = 0, onProfile, onBell, bellCount = 0 }) {
+export function Header({ title = 'SafeSpend', showLogo = true, onBack, right, topInset = 0, onProfile, onBell, bellCount = 0 }) {
   return (
     <View style={[styles.header, { paddingTop: topInset + 10, height: 56 + topInset, backgroundColor: c('surface', 0.97), borderBottomColor: c('border', 0.6) }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
@@ -37,10 +39,10 @@ export function Header({ title = 'Safe Spend', showLogo = true, onBack, right, t
           </Pressable>
         ) : showLogo ? (
           <View style={styles.logoWrap}>
-            <Image source={logo} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+            <Image source={logo} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
           </View>
         ) : null}
-        <Text style={{ fontFamily: ff.semi, fontSize: 16, letterSpacing: -0.16, color: c('fg') }} numberOfLines={1}>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={1.4} style={{ flexShrink: 1, fontFamily: ff.semi, fontSize: 17, letterSpacing: -0.16, color: c('fg') }} numberOfLines={1}>
           {title}
         </Text>
       </View>
@@ -51,7 +53,7 @@ export function Header({ title = 'Safe Spend', showLogo = true, onBack, right, t
               onPress={onBell}
               hitSlop={6}
               accessibilityRole="button"
-              accessibilityLabel={bellCount > 0 ? `${bellCount} items need attention` : 'Nothing needs attention'}
+              accessibilityLabel={bellCount > 0 ? `${bellCount} ${bellCount === 1 ? 'thing needs' : 'things need'} attention` : 'Nothing needs attention'}
               style={({ pressed }) => [styles.headerAvatar, { backgroundColor: pressed ? c('surfaceHover') : c('surfaceSecondary'), borderColor: c('border', 0.5) }]}
             >
               <Icon name="bell" size={19} color={c('fgMuted')} />
@@ -79,8 +81,8 @@ export function Header({ title = 'Safe Spend', showLogo = true, onBack, right, t
 /* ── BOTTOM TAB BAR ─────────────────────────────────────────── */
 export const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
-  { id: 'log', label: 'Log', icon: 'arrowUpDown' },
-  { id: 'budget', label: 'Budget', icon: 'calendar' },
+  { id: 'log', label: 'Activity', icon: 'arrowUpDown' },
+  { id: 'budget', label: 'Budget', icon: 'pieChart' },
   { id: 'reports', label: 'Reports', icon: 'barChart' },
   { id: 'more', label: 'More', icon: 'menu' },
 ];
@@ -112,7 +114,7 @@ export function TabBar({ active, onChange, bottomInset = 0 }) {
               <View style={[styles.tabIcon, isActive && { backgroundColor: c('primary', 0.15) }]}>
                 <Icon name={t.icon} size={20} color={isActive ? c('primary') : c('fgMuted')} />
               </View>
-              <Text style={{ fontSize: 10, fontFamily: ff.med, color: isActive ? c('primary') : c('fgMuted') }}>
+              <Text maxFontSizeMultiplier={1.2} style={{ fontSize: 11, fontFamily: ff.med, color: isActive ? c('primary') : c('fgMuted') }}>
                 {t.label}
               </Text>
             </Pressable>
@@ -125,7 +127,17 @@ export function TabBar({ active, onChange, bottomInset = 0 }) {
 
 /* ── FAB ────────────────────────────────────────────────────── */
 export function Fab({ onPress, onLongPress, bottom = 92 }) {
+  const reduced = useReducedMotion();
+  const away = useSyncExternalStore(fabHidden.subscribe, fabHidden.get);
+  const anim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced) { anim.setValue(away ? 1 : 0); return undefined; }
+    const a = Animated.timing(anim, { toValue: away ? 1 : 0, duration: motion.duration.base, easing: motion.easing.standard, useNativeDriver: true });
+    a.start();
+    return () => a.stop && a.stop();
+  }, [away, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
+    <Animated.View pointerEvents={away ? 'none' : 'box-none'} style={{ position: 'absolute', right: 16, bottom, zIndex: 35, opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [0, 40] }) }] }}>
     <Pressable
       onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}); onPress && onPress(); }}
       onLongPress={onLongPress ? () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}); onLongPress(); } : undefined}
@@ -133,19 +145,20 @@ export function Fab({ onPress, onLongPress, bottom = 92 }) {
       accessibilityRole="button"
       accessibilityLabel="Add transaction"
       accessibilityHint={onLongPress ? 'Long-press to repeat your last transaction' : undefined}
-      style={({ pressed }) => [styles.fab, { bottom, backgroundColor: c('primary') }, glow(c('primary'), 0.45), pressed && { transform: [{ scale: 0.94 }] }]}
+      style={({ pressed }) => [styles.fab, { backgroundColor: c('primary') }, glow(c('primary'), 0.45), pressed && { transform: [{ scale: 0.94 }] }]}
     >
-      <Icon name="plus" size={24} stroke={2.4} color="#fff" />
+      <Icon name="plus" size={24} stroke={2.4} color={c('onPrimary')} />
     </Pressable>
+    </Animated.View>
   );
 }
 
 /* ── STAT CARD ──────────────────────────────────────────────── */
-export function StatCard({ label, value, amount, format = (n) => String(n), variant = 'default', subtitle, delta, onPress }) {
+export function StatCard({ label, value, amount, format = (n) => String(n), variant = 'default', subtitle, delta, deltaGood, onPress }) {
   const palette = {
     default: { hsl: TOK.fgMuted, valueColor: c('fg') },
     income: { hsl: TOK.income, valueColor: c('income') },
-    expense: { hsl: TOK.expense, valueColor: c('expense') },
+    expense: { hsl: TOK.fgMuted, valueColor: c('fg') }, // spending is not a fault
     balance: { hsl: TOK.primary, valueColor: c('primary') },
   }[variant];
   const iconName = { default: 'scale', income: 'trendingUp', expense: 'trendingDown', balance: 'wallet' }[variant];
@@ -161,15 +174,15 @@ export function StatCard({ label, value, amount, format = (n) => String(n), vari
         </View>
       </View>
       {amount != null ? (
-        <AnimatedNumber value={amount} format={format} maxFontSizeMultiplier={1.4} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[num(700), { fontSize: 20, letterSpacing: -0.2, color: palette.valueColor }]} />
+        <AnimatedNumber value={amount} format={format} maxFontSizeMultiplier={1.4} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[num(700), { fontSize: 22, letterSpacing: -0.2, color: palette.valueColor }]} />
       ) : (
-        <Text maxFontSizeMultiplier={1.4} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[num(700), { fontSize: 20, letterSpacing: -0.2, color: palette.valueColor }]}>{value}</Text>
+        <Text maxFontSizeMultiplier={1.4} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[num(700), { fontSize: 22, letterSpacing: -0.2, color: palette.valueColor }]}>{value}</Text>
       )}
       {(subtitle || delta) && (
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 6 }}>
-          {subtitle ? <Text style={{ fontSize: 10, color: c('fgMuted'), fontFamily: ff.med }}>{subtitle}</Text> : <View />}
+          {subtitle ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 11, color: c('fgMuted'), fontFamily: ff.med }}>{subtitle}</Text> : <View />}
           {delta ? (
-            <Text style={[num(600), { fontSize: 10, color: delta.startsWith('+') ? c('income') : c('expense') }]}>{delta}</Text>
+            <Text style={[num(600), { fontSize: 11, color: deltaGood == null ? c('fgMuted') : deltaGood ? c('income') : c('warning') }]}>{delta}</Text>
           ) : null}
         </View>
       )}
@@ -179,7 +192,7 @@ export function StatCard({ label, value, amount, format = (n) => String(n), vari
   // The View/Pressable container is shared so the tappable and static cards match.
   const Container = onPress ? Pressable : View;
   const pressProps = onPress
-    ? { onPress, accessibilityRole: 'button', accessibilityLabel: `${label}, ${value}`, style: ({ pressed }) => [styles.statCard, isDefault ? { backgroundColor: c('surface') } : null, { borderColor: border }, pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] }] }
+    ? { onPress, accessibilityRole: 'button', accessibilityLabel: [label, amount != null ? format(amount) : value, subtitle].filter(Boolean).join(', '), style: ({ pressed }) => [styles.statCard, isDefault ? { backgroundColor: c('surface') } : null, { borderColor: border }, pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] }] }
     : { style: [styles.statCard, isDefault ? { backgroundColor: c('surface') } : null, { borderColor: border }] };
 
   return (
@@ -204,7 +217,7 @@ export function Card({ children, style, title, action, padded = true }) {
     <View style={[styles.card, { backgroundColor: c('surface'), borderColor: c('border') }, style]}>
       {title ? (
         <View style={styles.cardHead}>
-          <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('fg') }}>{title}</Text>
+          <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{title}</Text>
           {action}
         </View>
       ) : null}
@@ -215,16 +228,43 @@ export function Card({ children, style, title, action, padded = true }) {
   );
 }
 
+/* ── ROW MENU ───────────────────────────────────────────────── */
+/** The visible way to edit or delete a row. Long-press still works, but nobody
+ *  should have to discover it. */
+export function MenuButton({ onPress, label = 'Options' }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={label} style={({ pressed }) => [{ width: 36, height: 44, marginRight: -8, borderRadius: 10, alignItems: 'center', justifyContent: 'center' }, pressed && { backgroundColor: c('surfaceHover') }]}>
+      <Icon name="more" size={18} color={c('fgMuted')} />
+    </Pressable>
+  );
+}
+
+/** A text action in a heading, with a full-size touch area. */
+export function LinkButton({ children, onPress, icon, tone, label, disabled }) {
+  const color = tone || c('primary');
+  return (
+    <Pressable onPress={onPress} disabled={disabled} hitSlop={{ top: 14, bottom: 14, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel={label || (typeof children === 'string' ? children : undefined)} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 4 }, (pressed || disabled) && { opacity: 0.6 }]}>
+      {icon ? <Icon name={icon} size={14} color={color} stroke={2.4} /> : null}
+      <Text style={{ fontSize: 13, fontFamily: ff.semi, color }}>{children}</Text>
+    </Pressable>
+  );
+}
+
 /* ── LIST ROW ───────────────────────────────────────────────── */
-export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, accent, onPress, last }) {
-  const bg = accent === 'income' ? c('income', 0.1) : accent === 'expense' ? c('expense', 0.1) : 'transparent';
-  const amtColor = accent === 'income' ? c('income') : accent === 'expense' ? c('expense') : c('fg');
+export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, accent, onPress, last, menu, accessibilityLabel }) {
+  // Money in is green. Ordinary spending is plain text: red is kept for things
+  // that are actually wrong.
+  const amtColor = accent === 'income' ? c('income') : accent === 'problem' ? c('expense') : c('fg');
   return (
     <Pressable
       onPress={onPress}
+      disabled={!onPress}
+      accessible={!menu}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={accessibilityLabel || [title, subtitle, right, rightSub].filter((x) => typeof x === 'string').join(', ')}
       style={({ pressed }) => [
         styles.row,
-        { backgroundColor: bg, borderBottomColor: c('border', 0.5), borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth },
+        { borderBottomColor: c('border', 0.5), borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth },
         pressed && onPress && { backgroundColor: c('surfaceHover') },
       ]}
     >
@@ -234,15 +274,16 @@ export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, acc
         </View>
       ) : null}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 14, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{title}</Text>
-        {subtitle ? <Text style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }} numberOfLines={1}>{subtitle}</Text> : null}
+        <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={2}>{title}</Text>
+        {subtitle ? <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }} numberOfLines={2}>{subtitle}</Text> : null}
       </View>
       {(right || rightSub) && (
-        <View style={{ alignItems: 'flex-end' }}>
-          {right ? <Text style={[num(600), { fontSize: 14, color: amtColor }]}>{right}</Text> : null}
-          {rightSub ? <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 2 }}>{rightSub}</Text> : null}
+        <View style={{ alignItems: 'flex-end', maxWidth: '50%' }}>
+          {right ? <Text numberOfLines={1} style={[numText(right), { fontSize: 15, color: amtColor }]}>{right}</Text> : null}
+          {rightSub ? <Text numberOfLines={1} style={{ fontSize: 11, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{rightSub}</Text> : null}
         </View>
       )}
+      {menu ? <MenuButton onPress={menu} label={`Options for ${title}`} /> : null}
     </Pressable>
   );
 }
@@ -391,17 +432,17 @@ export function Badge({ children, variant = 'default', icon }) {
 }
 
 /* ── BUTTON ─────────────────────────────────────────────────── */
-export function Button({ children, variant = 'primary', size = 'md', icon, onPress, style, disabled, block }) {
+export function Button({ children, variant = 'primary', size = 'md', icon, onPress, style, disabled, block, accessibilityHint }) {
   const palette = {
-    primary: { bg: c('primary'), color: '#fff', border: 'transparent' },
+    primary: { bg: c('primary'), color: c('onPrimary'), border: 'transparent' },
     outline: { bg: 'transparent', color: c('fg'), border: c('border') },
     secondary: { bg: c('surfaceSecondary'), color: c('fg'), border: 'transparent' },
     ghost: { bg: 'transparent', color: c('fg'), border: 'transparent' },
-    destructive: { bg: c('expense'), color: '#fff', border: 'transparent' },
+    destructive: { bg: c('expense'), color: c('onPrimary'), border: 'transparent' },
   }[variant];
   const sz = {
     sm: { h: 36, px: 12, r: 9, fs: 13 },
-    md: { h: 44, px: 16, r: 11, fs: 14 },
+    md: { h: 44, px: 16, r: 11, fs: 15 },
     lg: { h: 50, px: 22, r: 12, fs: 15 },
   }[size];
   const textColor = (style && style.color) || palette.color;
@@ -415,13 +456,16 @@ export function Button({ children, variant = 'primary', size = 'md', icon, onPre
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
       accessibilityLabel={typeof children === 'string' ? children : undefined}
+      accessibilityHint={accessibilityHint}
+      hitSlop={size === 'sm' ? 6 : 0}
       style={[
         {
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
           gap: 8,
-          height: sz.h,
+          minHeight: sz.h,
+          paddingVertical: 6,
           paddingHorizontal: sz.px,
           borderRadius: sz.r,
           backgroundColor: palette.bg,
@@ -435,14 +479,15 @@ export function Button({ children, variant = 'primary', size = 'md', icon, onPre
       ]}
     >
       {icon ? <Icon name={icon} size={16} color={textColor} /> : null}
-      {typeof children === 'string' ? <Text style={{ fontFamily: ff.med, fontSize: sz.fs, color: textColor }}>{children}</Text> : children}
+      {typeof children === 'string' ? <Text maxFontSizeMultiplier={1.4} style={{ flexShrink: 1, textAlign: 'center', fontFamily: ff.semi, fontSize: sz.fs, color: textColor }}>{children}</Text> : children}
     </AnimatedPressable>
   );
 }
 
 /* ── INPUT ──────────────────────────────────────────────────── */
-export function Input({ label, placeholder, value, onChange, secure, leading, prefix, error, keyboardType, autoCapitalize, autoComplete, textContentType, autoCorrect }) {
+export function Input({ label, placeholder, value, onChange, secure, leading, prefix, error, keyboardType, autoCapitalize, autoComplete, textContentType, autoCorrect, hint, autoFocus, onSubmitEditing }) {
   const [focused, setFocused] = useState(false);
+  const markDirty = useMarkDirty();
   const [reveal, setReveal] = useState(false);
   const borderColor = error ? c('expense') : focused ? c('primary') : c('border');
   // Input hygiene: email fields must NOT auto-capitalize/autocorrect (a top cause of
@@ -458,7 +503,7 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
       {label ? <Text style={{ fontSize: 13, fontFamily: ff.med, color: c('fg') }}>{label}</Text> : null}
       <View style={{ justifyContent: 'center' }}>
         {prefix ? (
-          <Text style={[num(400), { position: 'absolute', left: 14, zIndex: 1, color: c('fgMuted'), fontSize: 14 }]}>{prefix}</Text>
+          <Text style={[num(400), { position: 'absolute', left: 14, zIndex: 1, color: c('fgMuted'), fontSize: 15 }]}>{prefix}</Text>
         ) : null}
         {leading ? (
           <View style={{ position: 'absolute', left: 12, zIndex: 1 }}>
@@ -467,19 +512,22 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
         ) : null}
         <TextInput
           value={value}
-          onChangeText={onChange}
+          onChangeText={(t) => { markDirty(); if (onChange) onChange(t); }}
+          accessibilityLabel={label || placeholder}
+          onSubmitEditing={onSubmitEditing}
           placeholder={placeholder}
           placeholderTextColor={c('fgMuted')}
           secureTextEntry={secure && !reveal}
           keyboardType={keyboardType}
           autoCapitalize={cap}
           autoCorrect={corr}
+          autoFocus={autoFocus}
           autoComplete={complete}
           textContentType={contentType}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           style={{
-            height: 44,
+            minHeight: 46,
             paddingLeft: leading ? 38 : prefix ? 26 : 14,
             paddingRight: secure ? 44 : 14,
             backgroundColor: c('input'),
@@ -487,7 +535,7 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
             borderColor,
             borderRadius: R.input,
             color: c('fg'),
-            fontSize: 14,
+            fontSize: 15,
             fontFamily: prefix ? ff.mono : ff.reg,
           }}
         />
@@ -503,7 +551,7 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
           </Pressable>
         ) : null}
       </View>
-      {error ? <Text style={{ fontSize: 12, color: c('expense') }}>{error}</Text> : null}
+      {error || hint ? <Text accessibilityLiveRegion={error ? 'polite' : 'none'} style={{ fontSize: 13, lineHeight: 18, fontFamily: ff.reg, color: error ? c('expense') : c('fgMuted') }}>{error || hint}</Text> : null}
     </View>
   );
 }
@@ -512,24 +560,27 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
 export function SectionHeader({ title, action }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 4, paddingTop: 14, paddingBottom: 8 }}>
-      <Text style={[styles.kicker, { color: c('fgMuted') }]}>{title}</Text>
+      <Text accessibilityRole="header" style={{ fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>{title}</Text>
       {action}
     </View>
   );
 }
 
 /* ── PERIOD PILL ────────────────────────────────────────────── */
-export function PeriodPill({ value, onPrev, onNext }) {
-  // Show a chevron only when it actually navigates; otherwise a spacer keeps centering.
+export function PeriodPill({ value, onPrev, onNext, onReset, resetLabel = 'Today' }) {
+  const arrow = (icon, label, onPress) => (
+    <Pressable onPress={onPress || undefined} disabled={!onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !onPress }} style={({ pressed }) => [styles.periodBtn, { opacity: onPress ? 1 : 0.3 }, pressed && { backgroundColor: c('surfaceHover') }]}>
+      <Icon name={icon} size={18} color={c('fg')} />
+    </Pressable>
+  );
   return (
-    <View style={[styles.periodPill, { backgroundColor: c('surface'), borderColor: c('border') }]}>
-      {onPrev ? (
-        <Pressable onPress={onPrev} style={styles.periodBtn} hitSlop={6}><Icon name="chevronLeft" size={16} color={c('fg')} /></Pressable>
-      ) : <View style={styles.periodBtn} />}
-      <Text style={{ minWidth: 110, textAlign: 'center', fontSize: 13, fontFamily: ff.semi, color: c('fg') }}>{value}</Text>
-      {onNext ? (
-        <Pressable onPress={onNext} style={styles.periodBtn} hitSlop={6}><Icon name="chevronRight" size={16} color={c('fg')} /></Pressable>
-      ) : <View style={styles.periodBtn} />}
+    <View style={{ gap: 6, alignItems: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between' }}>
+        {arrow('chevronLeft', 'Earlier', onPrev)}
+        <Text accessibilityLiveRegion="polite" style={{ flexShrink: 1, textAlign: 'center', fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>{value}</Text>
+        {arrow('chevronRight', 'Later', onNext)}
+      </View>
+      {onReset ? <LinkButton onPress={onReset}>{`Back to ${resetLabel.toLowerCase()}`}</LinkButton> : null}
     </View>
   );
 }
@@ -569,21 +620,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
     paddingHorizontal: 16,
-    backgroundColor: c('surface', 0.97),
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: c('border', 0.6),
   },
   headerBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   logoWrap: { width: 32, height: 32, borderRadius: 10, overflow: 'hidden' },
   headerAvatar: {
     width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: c('surfaceSecondary'), borderWidth: 1, borderColor: c('border', 0.5),
+    borderWidth: 1,
   },
   tabBar: {
     paddingTop: 8,
-    backgroundColor: c('surface', 0.98),
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c('border', 0.6),
   },
   tab: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 4, position: 'relative' },
   // NOTE: no theme colors in this static sheet — StyleSheet.create runs once at
@@ -592,22 +639,21 @@ const styles = StyleSheet.create({
   tabPill: { position: 'absolute', top: 0, width: 32, height: 2, borderRadius: R.pill },
   tabIcon: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   fab: {
-    position: 'absolute', right: 16, width: 52, height: 52, borderRadius: R.pill,
-    alignItems: 'center', justifyContent: 'center', zIndex: 35,
+    width: 56, height: 56, borderRadius: R.pill,
+    alignItems: 'center', justifyContent: 'center',
   },
   statCard: { flex: 1, position: 'relative', padding: 14, borderWidth: 1, borderRadius: R.card, overflow: 'hidden', ...shadow(1) },
-  kicker: { fontSize: 10, fontFamily: ff.semi, letterSpacing: 0.8, textTransform: 'uppercase' },
+  kicker: { fontSize: 13, fontFamily: ff.med },
   statIcon: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  card: { backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: R.card, ...shadow(1) },
+  card: { borderWidth: 1, borderRadius: R.card, ...shadow(1) },
   cardHead: { paddingTop: 14, paddingBottom: 6, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16,
-    minHeight: 56, borderBottomColor: c('border', 0.5),
+    minHeight: 56,
   },
   rowIcon: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   badge: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 3, paddingHorizontal: 9, borderRadius: R.pill, borderWidth: 1, alignSelf: 'flex-start' },
-  periodPill: { flexDirection: 'row', alignItems: 'center', backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: R.pill, padding: 3 },
-  periodBtn: { width: 32, height: 32, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center' },
+  periodBtn: { width: 44, height: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   toggle: { width: 44, height: 26, borderRadius: R.pill, padding: 2, justifyContent: 'center' },
   toggleKnob: { width: 22, height: 22, borderRadius: R.pill, backgroundColor: '#fff', ...shadow(1) },
 });

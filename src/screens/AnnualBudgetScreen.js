@@ -1,150 +1,124 @@
-import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
-import { c, hsl, ff, num, alpha } from '../theme/tokens';
-import { Icon } from '../components';
-import { moneyCompact } from '../lib/format';
-import { useAnnualBudget } from '../hooks/useAnnualBudget';
+import React, { useState, useRef } from 'react';
+import { View, Text, ScrollView, useWindowDimensions } from 'react-native';
+import { c, hsl, ff, num } from '../theme/tokens';
+import { Icon, PeriodPill, Card } from '../components';
+import { Hero, HeroAmount, Facts } from '../components/Hero';
 import { ErrorState } from '../components/ErrorState';
+import { EmptyState } from '../components/EmptyState';
 import { ScreenSkeleton } from '../components/Skeleton';
+import { money, moneyCompact } from '../lib/format';
+import { monthName } from '../lib/date';
+import { useAnnualBudget } from '../hooks/useAnnualBudget';
+import { usePeriod } from '../contexts/PeriodContext';
 import { useSettings } from '../contexts/SettingsContext';
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const NAME_W = 116;
-const CELL_W = 62;
-const HEADER_H = 34;
-const ROW_H = 54;
-const TOTAL_H = 44;
-const curMonth = new Date().getMonth();
-const thisYear = new Date().getFullYear();
-
-export default function AnnualBudgetScreen() {
-  const [year, setYear] = useState(thisYear);
+/** Budgets month by month: what was spent in each, against its monthly limit. */
+export default function AnnualBudgetScreen({ onNavigate }) {
+  const now = new Date();
+  const thisYear = now.getFullYear();
+  const period = usePeriod();
+  const [year, setYear] = useState(() => Math.min(period.year || thisYear, thisYear));
   const { data, error, reload } = useAnnualBudget(year);
   const { settings } = useSettings();
+  const { fontScale } = useWindowDimensions();
+  const scroller = useRef(null);
   const mc = (n) => moneyCompact(n, settings.currency);
+  const m0 = (n) => money(n, { currency: settings.currency, cents: false });
 
-  if (error && !data) return <ErrorState onRetry={reload} />;
-  if (!data) return <ScreenSkeleton />;
+  if (!data) return error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton />;
 
-  const { rows, expByMonth, totalYearBudget, totalYearActual, totalYearIncome, totalYearExpenses } = data;
-  const remaining = totalYearBudget - totalYearActual;
+  const { rows, expByMonth, incByMonth, totalYearIncome, totalYearExpenses } = data;
+  const isNow = year === thisYear;
+  const current = isNow ? now.getMonth() : 11;
+  // Compare like with like: only the months someone was using the app, or the
+  // empty ones before they joined would read as money saved.
+  const used = expByMonth.findIndex((v, i) => v > 0 || incByMonth[i] > 0);
+  const first = used < 0 ? current : Math.min(used, current);
+  const limits = rows.reduce((s, r) => s + r.limit, 0) * (current - first + 1);
+  const spent = rows.reduce((s, r) => s + r.months.slice(first, current + 1).reduce((a, b) => a + b, 0), 0);
+  const left = limits - spent;
 
-  // Background tint for a month cell based on spend vs the category's monthly limit.
-  const cellTone = (actual, limit) => {
-    if (limit <= 0) return { bg: 'transparent', fg: c('fgMuted') };
-    const pct = (actual / limit) * 100;
-    if (actual === 0) return { bg: 'transparent', fg: c('fgMuted') };
-    if (pct > 100) return { bg: alpha(c('expense'), 0.16), fg: c('expense') };
-    if (pct > 80) return { bg: alpha(c('warning'), 0.16), fg: c('warning') };
-    return { bg: alpha(c('income'), 0.13), fg: c('income') };
+  // Both columns are drawn apart, so their heights grow together with the text.
+  const grow = Math.min(fontScale || 1, 1.5);
+  const nameW = 124; const cellW = Math.round(66 * grow); const headH = Math.round(38 * grow); const rowH = Math.round(60 * grow);
+  const rule = { borderTopWidth: 1, borderTopColor: c('border') };
+  const short = (v) => (v < 10000 ? m0(v) : mc(v)); // whole units while they fit
+  const cell = (v, limit) => {
+    if (!v) return { text: '·', color: c('fgMuted'), bg: 'transparent', note: 'nothing' };
+    if (v > limit) return { text: short(v), color: c('expense'), bg: c('expense', 0.14), note: `${m0(v)}, over the limit` };
+    if (v > limit * 0.8) return { text: short(v), color: c('warning'), bg: c('warning', 0.14), note: `${m0(v)}, close to the limit` };
+    return { text: short(v), color: c('fg'), bg: 'transparent', note: m0(v) };
   };
 
   return (
     <View style={{ padding: 14, paddingBottom: 28, gap: 12 }}>
-      {/* Year selector */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
-        <Pressable hitSlop={10} onPress={() => setYear((y) => y - 1)} style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: c('surfaceSecondary'), alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="chevronLeft" size={18} color={c('fg')} />
-        </Pressable>
-        <Text style={[num(700), { fontSize: 18, color: c('fg'), minWidth: 64, textAlign: 'center' }]}>{year}</Text>
-        <Pressable hitSlop={10} onPress={() => setYear((y) => Math.min(thisYear + 1, y + 1))} style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: c('surfaceSecondary'), alignItems: 'center', justifyContent: 'center', opacity: year >= thisYear + 1 ? 0.4 : 1 }}>
-          <Icon name="chevronRight" size={18} color={c('fg')} />
-        </Pressable>
-      </View>
+      <PeriodPill value={String(year)} onPrev={() => setYear(year - 1)} onNext={isNow ? undefined : () => setYear(year + 1)} onReset={isNow ? undefined : () => setYear(thisYear)} resetLabel="Back to this year" />
 
-      {/* Annual summary */}
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        {[
-          { lbl: 'Budgeted', v: mc(totalYearBudget), col: c('fg') },
-          { lbl: 'Spent', v: mc(totalYearActual), col: c('expense') },
-          { lbl: remaining >= 0 ? 'Left' : 'Over', v: mc(Math.abs(remaining)), col: remaining >= 0 ? c('income') : c('expense') },
-        ].map((x) => (
-          <View key={x.lbl} style={{ flex: 1, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 12, padding: 12, alignItems: 'center' }}>
-            <Text style={{ fontSize: 10, color: c('fgMuted'), textTransform: 'uppercase', letterSpacing: 0.5 }}>{x.lbl}</Text>
-            <Text style={[num(700), { fontSize: 15, color: x.col, marginTop: 3 }]}>{x.v}</Text>
-          </View>
-        ))}
-      </View>
-
-      {rows.length === 0 ? (
-        <View style={{ padding: 24, alignItems: 'center', gap: 8 }}>
-          <Icon name="barChart" size={24} color={c('fgMuted')} />
-          <Text style={{ fontSize: 13, color: c('fgMuted'), textAlign: 'center' }}>No budgets set. Add monthly limits on the Budget tab to see the yearly plan.</Text>
-        </View>
+      {!rows.length ? (
+        <EmptyState mascot="categories" title="No budgets to show" message="Set a monthly limit for a category, and each month of the year shows up here." actionLabel={onNavigate ? 'Set a budget' : undefined} onAction={onNavigate ? () => onNavigate('budget') : undefined} />
       ) : (
-        <View style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, overflow: 'hidden' }}>
-          <View style={{ flexDirection: 'row' }}>
-            {/* Fixed category column */}
-            <View style={{ width: NAME_W, borderRightWidth: 1, borderRightColor: c('border', 0.6) }}>
-              <View style={{ height: HEADER_H, justifyContent: 'center', paddingHorizontal: 12, backgroundColor: c('surfaceSecondary') }}>
-                <Text style={{ fontSize: 10, fontFamily: ff.semi, color: c('fgMuted'), textTransform: 'uppercase', letterSpacing: 0.5 }}>Category</Text>
-              </View>
-              {rows.map((r) => (
-                <View key={r.id} style={{ height: ROW_H, justifyContent: 'center', paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: c('border', 0.4) }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                    <View style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: hsl(r.color, 0.18), alignItems: 'center', justifyContent: 'center' }}>
-                      <Icon name={r.icon} size={12} color={hsl(r.color)} />
-                    </View>
-                    <Text style={{ flex: 1, fontSize: 12, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{r.name}</Text>
-                  </View>
-                  <Text style={{ fontSize: 9, color: c('fgMuted'), marginTop: 2 }}>{mc(r.limit)}/mo</Text>
-                </View>
-              ))}
-              <View style={{ height: TOTAL_H, justifyContent: 'center', paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: c('border'), backgroundColor: c('surfaceSecondary') }}>
-                <Text style={{ fontSize: 11, fontFamily: ff.bold, color: c('fg') }}>Total spent</Text>
-              </View>
-            </View>
+        <>
+          <Hero tone={left < 0 ? c('expense') : c('primary')}>
+            <HeroAmount label={`${left < 0 ? 'Over your budgets' : 'Under your budgets'} ${first > 0 ? `since ${monthName(first)}` : isNow ? 'so far this year' : `in ${year}`}`} value={Math.abs(left)} format={m0} color={left < 0 ? c('expense') : c('fg')} />
+            <Facts style={{ marginTop: 8 }} items={[
+              { label: 'Spent in budgets', value: `${m0(spent)} of ${m0(limits)}` },
+              { label: 'All spending', value: m0(totalYearExpenses) },
+              { label: 'Income', value: m0(totalYearIncome) },
+            ]} />
+          </Hero>
 
-            {/* Scrollable month columns */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View>
-                <View style={{ flexDirection: 'row', height: HEADER_H, backgroundColor: c('surfaceSecondary') }}>
-                  {MONTHS.map((m, i) => (
-                    <View key={m} style={{ width: CELL_W, justifyContent: 'center', alignItems: 'center' }}>
-                      <Text style={{ fontSize: 10, fontFamily: ff.semi, color: year === thisYear && i === curMonth ? c('primary') : c('fgMuted'), textTransform: 'uppercase' }}>{m}</Text>
-                    </View>
-                  ))}
+          <Card padded={false} style={{ overflow: 'hidden' }}>
+            <View style={{ flexDirection: 'row' }}>
+              <View style={{ width: nameW, borderRightWidth: 1, borderRightColor: c('border') }}>
+                <View style={{ height: headH, justifyContent: 'center', paddingHorizontal: 12, backgroundColor: c('surfaceSecondary') }}>
+                  <Text maxFontSizeMultiplier={1.5} style={{ fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>A month</Text>
                 </View>
                 {rows.map((r) => (
-                  <View key={r.id} style={{ flexDirection: 'row', height: ROW_H, borderTopWidth: 1, borderTopColor: c('border', 0.4) }}>
-                    {r.months.map((actual, i) => {
-                      const tone = cellTone(actual, r.limit);
+                  <View key={r.id} style={{ height: rowH, justifyContent: 'center', paddingHorizontal: 12, ...rule }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Icon name={r.icon} size={14} color={hsl(r.color)} />
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.5} style={{ flex: 1, fontSize: 13, fontFamily: ff.med, color: c('fg') }}>{r.name}</Text>
+                    </View>
+                    <Text maxFontSizeMultiplier={1.5} style={[num(500), { fontSize: 13, color: c('fgMuted'), marginTop: 2 }]}>{m0(r.limit)}</Text>
+                  </View>
+                ))}
+                <View style={{ height: rowH, justifyContent: 'center', paddingHorizontal: 12, backgroundColor: c('surfaceSecondary'), ...rule }}>
+                  <Text maxFontSizeMultiplier={1.5} style={{ fontSize: 13, fontFamily: ff.semi, color: c('fg') }}>All spending</Text>
+                </View>
+              </View>
+              <ScrollView ref={scroller} horizontal key={year} onContentSizeChange={() => scroller.current?.scrollTo({ x: Math.max(0, (current - 2) * cellW), animated: false })}>
+                {Array.from({ length: 12 }, (_, i) => (
+                  <View key={i} style={{ width: cellW }}>
+                    <View style={{ height: headH, alignItems: 'center', justifyContent: 'center', backgroundColor: c('surfaceSecondary') }}>
+                      <Text maxFontSizeMultiplier={1.5} style={{ fontSize: 13, fontFamily: ff.semi, color: isNow && i === current ? c('primary') : c('fgMuted') }}>{monthName(i, { short: true })}</Text>
+                    </View>
+                    {rows.map((r) => {
+                      const x = cell(r.months[i], r.limit);
                       return (
-                        <View key={i} style={{ width: CELL_W, justifyContent: 'center', alignItems: 'center', backgroundColor: tone.bg }}>
-                          <Text style={[num(600), { fontSize: 11, color: tone.fg }]}>{actual > 0 ? mc(actual) : '–'}</Text>
+                        <View key={r.id} accessible accessibilityLabel={`${r.name}, ${monthName(i)}: ${x.note}`} style={{ height: rowH, alignItems: 'center', justifyContent: 'center', backgroundColor: x.bg, ...rule }}>
+                          <Text maxFontSizeMultiplier={1.5} style={[num(600), { fontSize: 13, color: x.color }]}>{x.text}</Text>
                         </View>
                       );
                     })}
+                    <View accessible accessibilityLabel={`All spending, ${monthName(i)}: ${m0(expByMonth[i])}`} style={{ height: rowH, alignItems: 'center', justifyContent: 'center', backgroundColor: c('surfaceSecondary'), ...rule }}>
+                      <Text maxFontSizeMultiplier={1.5} style={[num(600), { fontSize: 13, color: c('fg') }]}>{expByMonth[i] ? short(expByMonth[i]) : '·'}</Text>
+                    </View>
                   </View>
                 ))}
-                <View style={{ flexDirection: 'row', height: TOTAL_H, borderTopWidth: 1, borderTopColor: c('border'), backgroundColor: c('surfaceSecondary') }}>
-                  {expByMonth.map((v, i) => (
-                    <View key={i} style={{ width: CELL_W, justifyContent: 'center', alignItems: 'center' }}>
-                      <Text style={[num(700), { fontSize: 11, color: c('fg') }]}>{v > 0 ? mc(v) : '–'}</Text>
-                    </View>
-                  ))}
-                </View>
+              </ScrollView>
+            </View>
+          </Card>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 16 }}>
+            {[['warning', 'Close to the limit'], ['expense', 'Over the limit']].map(([tone, label]) => (
+              <View key={tone} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: c(tone) }} />
+                <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{label}</Text>
               </View>
-            </ScrollView>
+            ))}
           </View>
-        </View>
+          <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>Uses the limits you have today for every month.</Text>
+        </>
       )}
-
-      {/* Income vs spend for the year */}
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <View style={{ flex: 1, backgroundColor: c('income', 0.08), borderWidth: 1, borderColor: c('income', 0.2), borderRadius: 12, padding: 12 }}>
-          <Text style={{ fontSize: 10, color: c('fgMuted'), textTransform: 'uppercase', letterSpacing: 0.5 }}>Year income</Text>
-          <Text style={[num(700), { fontSize: 16, color: c('income'), marginTop: 3 }]}>{mc(totalYearIncome)}</Text>
-        </View>
-        <View style={{ flex: 1, backgroundColor: c('expense', 0.08), borderWidth: 1, borderColor: c('expense', 0.2), borderRadius: 12, padding: 12 }}>
-          <Text style={{ fontSize: 10, color: c('fgMuted'), textTransform: 'uppercase', letterSpacing: 0.5 }}>Year spending</Text>
-          <Text style={[num(700), { fontSize: 16, color: c('expense'), marginTop: 3 }]}>{mc(totalYearExpenses)}</Text>
-        </View>
-      </View>
-
-      <Text style={{ fontSize: 11, color: c('fgMuted'), textAlign: 'center', lineHeight: 16 }}>
-        Cells are tinted green under budget, amber near the limit and red when over. Scroll sideways to see every month.
-      </Text>
     </View>
   );
 }

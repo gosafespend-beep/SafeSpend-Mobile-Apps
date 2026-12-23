@@ -1,45 +1,33 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { c, ff } from '../theme/tokens';
-import { Icon } from './index';
+import { PeriodPill } from './index';
 import { usePeriod } from '../contexts/PeriodContext';
 
 const MODES = [
   { value: 'month', label: 'Month' },
   { value: 'year', label: 'Year' },
-  { value: 'all', label: 'All' },
+  { value: 'all', label: 'All time' },
 ];
 
-/** Month/Year/All-time switch with prev/next, shown atop period-aware screens. */
-export function PeriodSelector() {
-  const { mode, setMode, label, prev, next, canGoNext } = usePeriod();
+/** Which stretch of time a screen shows. Shared by Activity, Budget and Reports. */
+export function PeriodSelector({ style }) {
+  const { mode, setMode, label, prev, next, canGoNext, goToNow } = usePeriod();
   return (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-        {mode !== 'all' ? (
-          <Pressable onPress={prev} hitSlop={10} accessibilityLabel="Previous period" style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: c('surfaceSecondary'), alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="chevronLeft" size={16} color={c('fg')} />
-          </Pressable>
-        ) : <View style={{ width: 30 }} />}
-        <View style={{ minWidth: 150, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 16, borderRadius: 9999, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border') }}>
-          <Text style={{ fontSize: 14, fontFamily: ff.semi, color: c('fg') }}>{label}</Text>
-        </View>
-        {mode !== 'all' ? (
-          <Pressable onPress={next} hitSlop={10} disabled={!canGoNext} accessibilityLabel="Next period" style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: c('surfaceSecondary'), alignItems: 'center', justifyContent: 'center', opacity: canGoNext ? 1 : 0.4 }}>
-            <Icon name="chevronRight" size={16} color={c('fg')} />
-          </Pressable>
-        ) : <View style={{ width: 30 }} />}
-      </View>
-      <View style={{ flexDirection: 'row', gap: 4, padding: 3, backgroundColor: c('surfaceSecondary'), borderRadius: 10, alignSelf: 'center' }}>
+    <View style={[{ gap: 8 }, style]}>
+      <View accessibilityRole="tablist" style={{ flexDirection: 'row', padding: 3, backgroundColor: c('surfaceSecondary'), borderRadius: 11 }}>
         {MODES.map((m) => {
           const active = mode === m.value;
           return (
-            <Pressable key={m.value} onPress={() => setMode(m.value)} accessibilityRole="button" accessibilityState={{ selected: active }} accessibilityLabel={`${m.label} view`} style={{ paddingVertical: 5, paddingHorizontal: 16, borderRadius: 8, backgroundColor: active ? c('surface') : 'transparent' }}>
-              <Text style={{ fontSize: 12, fontFamily: ff.med, color: active ? c('fg') : c('fgMuted') }}>{m.label}</Text>
+            <Pressable key={m.value} onPress={() => setMode(m.value)} accessibilityRole="tab" accessibilityState={{ selected: active }} style={{ flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: active ? c('surface') : 'transparent' }}>
+              <Text maxFontSizeMultiplier={1.4} style={{ fontSize: 13, fontFamily: active ? ff.semi : ff.med, color: active ? c('fg') : c('fgMuted') }}>{m.label}</Text>
             </Pressable>
           );
         })}
       </View>
+      {mode === 'all' ? null : (
+        <PeriodPill value={label} onPrev={prev} onNext={canGoNext ? next : null} onReset={canGoNext ? goToNow : null} resetLabel={mode === 'month' ? 'This month' : 'This year'} />
+      )}
     </View>
   );
 }

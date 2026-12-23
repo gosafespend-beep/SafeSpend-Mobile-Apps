@@ -2,13 +2,7 @@ import React from 'react';
 import { Image } from 'react-native';
 
 /**
- * The mascot, per onboarding screen.
- *
- * Mirrors the web app's src/components/onboarding/scenes.tsx: same artwork,
- * same step-to-scene grouping, same rule about the reveal. Consecutive screens
- * about one subject share a picture deliberately — the illustration holds still
- * while the questions about it change, because swapping it every screen is
- * noise rather than richness.
+ * The mascot, per onboarding screen: one picture per question.
  *
  * PNG rather than the WebP the web ships: React Native decodes WebP on Android
  * but not on iOS without an extra image library, and there is no expo-image
@@ -20,27 +14,12 @@ import { Image } from 'react-native';
  */
 
 const ART = {
-  intro: require('../../assets/mascot/scene-shield.png'),
   currency: require('../../assets/mascot/scene-globe.png'),
-  'account-type': require('../../assets/mascot/scene-wallet.png'),
-  balance: require('../../assets/mascot/scene-wallet.png'),
-  income: require('../../assets/mascot/scene-payslip.png'),
-  'pay-frequency': require('../../assets/mascot/scene-payslip.png'),
-  payday: require('../../assets/mascot/scene-calendar.png'),
-  'bill-day': require('../../assets/mascot/scene-calendar.png'),
-  'has-bill': require('../../assets/mascot/scene-receipt.png'),
-  'bill-name': require('../../assets/mascot/scene-receipt.png'),
-  'bill-amount': require('../../assets/mascot/scene-receipt.png'),
-  overspend: require('../../assets/mascot/scene-categories.png'),
-  'saving-for': require('../../assets/mascot/scene-jar.png'),
-  'goal-detail': require('../../assets/mascot/scene-jar.png'),
-  'has-debt': require('../../assets/mascot/scene-card.png'),
-  'debt-detail': require('../../assets/mascot/scene-card.png'),
-  building: require('../../assets/mascot/scene-shield.png'),
-  alerts: require('../../assets/mascot/base.png'),
-  'first-amount': require('../../assets/mascot/scene-coffee.png'),
-  'first-what': require('../../assets/mascot/scene-coffee.png'),
-  // 'reveal' is absent on purpose — it resolves through STATE below.
+  account: require('../../assets/mascot/scene-wallet.png'),
+  pay: require('../../assets/mascot/scene-payslip.png'),
+  bill: require('../../assets/mascot/scene-receipt.png'),
+  'first-expense': require('../../assets/mascot/scene-coffee.png'),
+  // 'reveal' is absent on purpose: it resolves through STATE below.
 };
 
 /**

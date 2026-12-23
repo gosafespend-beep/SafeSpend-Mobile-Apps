@@ -1,17 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, Pressable, Image, ScrollView } from 'react-native';
+import { View, Text, Pressable, Image, ScrollView, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LinearGradient } from 'expo-linear-gradient';
-import { c, ff, num, glow, alpha, hsl } from '../theme/tokens';
-import { Input, Button, Icon } from '../components';
+import { c, ff, num, hsl } from '../theme/tokens';
+import { Button, Icon, LinkButton } from '../components';
+import CurrencyList from '../components/CurrencyList';
+import { useAnimatedProgress } from '../components/motion';
 import { SUPPORTED_CURRENCIES } from '../lib/format';
 import { guessCurrency } from '../lib/locale';
 import { currencyForCountry } from '../lib/regions';
 import { useRegion } from '../contexts/RegionContext';
 import { track } from '../lib/analytics';
 
-const logo = require('../../assets/logo-shield.png');
+const logo = require('../../assets/gosafespend-icon-transparent.png');
 
 // Persisted so the app never shows this pre-auth flow twice, and so the
 // answers can prefill the post-sign-up setup.
@@ -22,17 +23,16 @@ export const PRE_CURRENCY_KEY = 'pref_pre_currency';
 const STEPS = ['Intro', 'Goal', 'Currency'];
 
 const INTENTS = [
-  { key: 'overspend', icon: 'shield', tone: '158 64% 45%', title: 'Stop overspending', body: 'Always know what’s safe to spend.' },
-  { key: 'save', icon: 'piggy', tone: '262 52% 56%', title: 'Save for a goal', body: 'Build toward something specific.' },
-  { key: 'debt', icon: 'scale', tone: '350 70% 55%', title: 'Pay off debt', body: 'Track balances and knock them down.' },
-  { key: 'track', icon: 'barChart', tone: '200 70% 50%', title: 'Just track it all', body: 'See exactly where the money goes.' },
+  { key: 'overspend', icon: 'shield', tone: '158 64% 45%', title: 'Stop overspending', body: 'See what is left before you spend it.' },
+  { key: 'save', icon: 'piggy', tone: '262 52% 56%', title: 'Save for a goal', body: 'Put money aside for something you want.' },
+  { key: 'debt', icon: 'scale', tone: '350 70% 55%', title: 'Pay off debt', body: 'See what you owe and when it ends.' },
+  { key: 'track', icon: 'barChart', tone: '200 70% 50%', title: 'See where it goes', body: 'Keep track of what comes in and goes out.' },
 ];
 
 const VALUE_PROPS = [
-  { icon: 'wallet', text: 'One number: what’s safe to spend today' },
-  { icon: 'scale', text: 'Budgets, goals, debts and bills in one place' },
-  { icon: 'barChart', text: 'Insights and a 6-month forecast' },
-  { icon: 'shield', text: 'Private by design — your data stays yours' },
+  { icon: 'wallet', text: 'What you can spend, after bills and savings' },
+  { icon: 'calendar', text: 'Every bill and payday before it arrives' },
+  { icon: 'shield', text: 'No bank login. You add what you want to track.' },
 ];
 
 /**
@@ -52,7 +52,6 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
    */
   const [intents, setIntents] = useState([]);
   const [currency, setCurrency] = useState(() => guessCurrency(SUPPORTED_CURRENCIES.map((x) => x.code)));
-  const [search, setSearch] = useState('');
   // Region resolves asynchronously (and can come from a stored override, not just
   // the device locale), so re-derive the default once it lands — but never
   // overwrite a currency the user has already chosen themselves.
@@ -64,11 +63,10 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
     if (best) setCurrency(best);
   }, [regionLoaded, country]);
   const chooseCurrency = (code) => { currencyTouched.current = true; setCurrency(code); };
-  // The currency is already detected from the device region, so the default state
-  // is a one-tap confirmation — the full 18-item list only appears if the guess is
-  // wrong. Asking someone to scroll a settings list before they've seen any value
-  // was pure friction.
+  // Already guessed from the phone, so the usual case is one tap; the full list
+  // opens only when the guess is wrong.
   const [pickingCurrency, setPickingCurrency] = useState(false);
+  const fill = useAnimatedProgress(((step + 1) / STEPS.length) * 100);
 
   useEffect(() => { track('welcome_start'); }, []);
 
@@ -77,11 +75,7 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
   // "never got there".
   useEffect(() => { track('welcome_step', { step: STEPS[step], index: step }); }, [step]);
 
-  const progress = ((step + 1) / STEPS.length) * 100;
   const selected = SUPPORTED_CURRENCIES.find((x) => x.code === currency) || SUPPORTED_CURRENCIES[0];
-  const filtered = SUPPORTED_CURRENCIES.filter(
-    (x) => !search || x.name.toLowerCase().includes(search.toLowerCase()) || x.code.toLowerCase().includes(search.toLowerCase()) || x.country.toLowerCase().includes(search.toLowerCase())
-  );
 
   const finish = async (mode) => {
     try {
@@ -96,64 +90,61 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
     onDone && onDone(mode, { currency, intents });
   };
 
-  // Continue only advances through the pre-auth steps; the final CTA is explicit.
-  const next = () => setStep((s) => Math.min(s + 1, STEPS.length - 1));
+  const next = () => setStep((n) => Math.min(n + 1, STEPS.length - 1));
+  const back = () => { if (pickingCurrency) setPickingCurrency(false); else setStep((n) => n - 1); };
+  const toggle = (key) => setIntents((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   const name = STEPS[step];
 
-  return (
-    <View style={{ flex: 1, backgroundColor: c('bg'), paddingTop: topInset + 30, paddingHorizontal: 20, paddingBottom: insets.bottom + 24 }}>
-      <LinearGradient colors={[alpha(c('primary'), 0.14), 'transparent']} start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 0.5 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '55%' }} />
+  const heading = (title, sub) => (
+    <View style={{ marginBottom: 20 }}>
+      <Text accessibilityRole="header" style={{ fontSize: 28, lineHeight: 34, fontFamily: ff.bold, letterSpacing: -0.4, color: c('fg') }}>{title}</Text>
+      <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 8 }}>{sub}</Text>
+    </View>
+  );
 
-      {/* Progress */}
-      <View style={{ marginBottom: 22 }}>
-        <View style={{ height: 3, backgroundColor: c('surfaceSecondary'), borderRadius: 9999, overflow: 'hidden' }}>
-          <View style={{ width: `${progress}%`, height: '100%', backgroundColor: c('primary') }} />
+  return (
+    <View style={{ flex: 1, backgroundColor: c('bg'), paddingTop: topInset + 14, paddingBottom: insets.bottom + 16 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 20 }}>
+        {step > 0 ? (
+          <Pressable onPress={back} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back" style={{ width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: c('surfaceSecondary') }}><Icon name="chevronLeft" size={20} color={c('fg')} /></Pressable>
+        ) : null}
+        <View accessibilityRole="progressbar" accessibilityLabel={`Step ${step + 1} of ${STEPS.length}`} style={{ flex: 1, height: 4, backgroundColor: c('surfaceSecondary'), borderRadius: 9999, overflow: 'hidden' }}>
+          <Animated.View style={{ width: fill.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'], extrapolate: 'clamp' }), height: '100%', backgroundColor: c('primary') }} />
         </View>
       </View>
 
-      <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {/* Step 0 — Intro / value */}
+      <ScrollView key={name} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 22, paddingBottom: 20 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {name === 'Intro' ? (
-          <View style={{ alignItems: 'center' }}>
-            <View style={[{ width: 84, height: 84, marginBottom: 18, borderRadius: 22, overflow: 'hidden' }, glow(c('primary'), 0.5)]}>
-              <Image source={logo} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-            </View>
-            <Text style={{ fontSize: 26, fontFamily: ff.bold, letterSpacing: -0.4, color: c('fg'), textAlign: 'center' }}>Take control of your money</Text>
-            <Text style={{ fontSize: 14, color: c('fgMuted'), marginTop: 8, lineHeight: 21, textAlign: 'center', maxWidth: 320 }}>SafeSpend turns your accounts, bills and goals into one clear answer — no spreadsheet required.</Text>
-            <View style={{ marginTop: 24, gap: 12, alignSelf: 'stretch' }}>
+          <View>
+            <Image source={logo} accessibilityLabel="SafeSpend" style={{ width: 84, height: 84, marginBottom: 22 }} resizeMode="contain" />
+            {heading('Know what you can spend', 'SafeSpend takes your money, sets aside your bills and savings, and shows you the rest.')}
+            <View style={{ gap: 16 }}>
               {VALUE_PROPS.map((v) => (
-                <View key={v.text} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border') }}>
-                  <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: c('primary', 0.14), alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon name={v.icon} size={18} color={c('primary')} />
-                  </View>
-                  <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.med, color: c('fg') }}>{v.text}</Text>
+                <View key={v.text} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                  <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: c('primary', 0.14), alignItems: 'center', justifyContent: 'center' }}><Icon name={v.icon} size={18} color={c('primary')} /></View>
+                  <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, fontFamily: ff.med, color: c('fg') }}>{v.text}</Text>
                 </View>
               ))}
             </View>
           </View>
         ) : null}
 
-        {/* Step 1 — Intent */}
         {name === 'Goal' ? (
           <View>
-            <View style={{ alignItems: 'center', marginBottom: 18 }}>
-              <Text style={{ fontSize: 22, fontFamily: ff.bold, letterSpacing: -0.3, color: c('fg') }}>What brings you here?</Text>
-              <Text style={{ fontSize: 13, color: c('fgMuted'), marginTop: 6, textAlign: 'center' }}>We’ll tailor SafeSpend to what matters to you.</Text>
-            </View>
+            {heading('What would help you most?', 'Pick as many as you like. It decides what we show you first.')}
             <View style={{ gap: 10 }}>
               {INTENTS.map((it) => {
                 const active = intents.includes(it.key);
                 return (
-                  <Pressable key={it.key} onPress={() => setIntents((prev) => prev.includes(it.key) ? prev.filter((i) => i !== it.key) : [...prev, it.key])} accessibilityRole="button" accessibilityState={{ selected: active }} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 15, borderRadius: 13, borderWidth: 2, borderColor: active ? c('primary') : c('border'), backgroundColor: active ? c('primary', 0.07) : c('surface') }}>
-                    <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: alpha(hsl(it.tone), 0.16), alignItems: 'center', justifyContent: 'center' }}>
-                      <Icon name={it.icon} size={20} color={hsl(it.tone)} />
-                    </View>
+                  <Pressable key={it.key} onPress={() => toggle(it.key)} accessibilityRole="checkbox" accessibilityState={{ checked: active }} accessibilityLabel={`${it.title}. ${it.body}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 14, borderWidth: 1.5, borderColor: active ? c('primary') : c('border'), backgroundColor: active ? c('primary', 0.08) : c('surface') }}>
+                    <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: hsl(it.tone, 0.16), alignItems: 'center', justifyContent: 'center' }}><Icon name={it.icon} size={20} color={hsl(it.tone)} /></View>
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{it.title}</Text>
-                      <Text style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }}>{it.body}</Text>
+                      <Text style={{ fontSize: 13, lineHeight: 18, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{it.body}</Text>
                     </View>
-                    <View style={{ width: 22, height: 22, borderRadius: 9999, borderWidth: 2, borderColor: active ? c('primary') : c('fgMuted'), backgroundColor: active ? c('primary') : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                      {active ? <Icon name="check" size={12} color="#fff" stroke={2.5} /> : null}
+                    {/* Square, because more than one can be ticked. */}
+                    <View style={{ width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: active ? c('primary') : c('fgMuted'), backgroundColor: active ? c('primary') : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                      {active ? <Icon name="check" size={14} color={c('onPrimary')} stroke={3} /> : null}
                     </View>
                   </Pressable>
                 );
@@ -162,80 +153,28 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
           </View>
         ) : null}
 
-        {/* Step 2 — Currency: confirm the detected one, or open the picker */}
         {name === 'Currency' ? (
           <View>
-            <View style={{ alignItems: 'center', marginBottom: 16 }}>
-              <View style={{ width: 44, height: 44, borderRadius: 14, marginBottom: 10, backgroundColor: c('primary', 0.18), alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="wallet" size={20} color={c('primary')} />
-              </View>
-              <Text style={{ fontSize: 20, fontFamily: ff.bold, letterSpacing: -0.3, color: c('fg') }}>Your currency</Text>
-              <Text style={{ fontSize: 13, color: c('fgMuted'), marginTop: 4, textAlign: 'center' }}>
-                {pickingCurrency ? 'Pick the currency you use most.' : 'We picked this from your region — tap to change it.'}
-              </Text>
-            </View>
-
-            {!pickingCurrency ? (
-              <Pressable
-                onPress={() => setPickingCurrency(true)}
-                accessibilityRole="button"
-                accessibilityLabel={`Currency ${selected?.code}. Tap to change`}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 16, padding: 18, borderRadius: 14, borderWidth: 2, borderColor: c('primary'), backgroundColor: c('primary', 0.08) }}
-              >
-                <Text style={[num(700), { fontSize: 30, width: 46, textAlign: 'center', color: c('primary') }]}>{selected?.symbol}</Text>
+            {heading('Your currency', pickingCurrency ? 'Pick the one you use most. You can change it later.' : 'We guessed this from your phone.')}
+            {pickingCurrency ? <CurrencyList value={currency} onChange={(code) => { chooseCurrency(code); setPickingCurrency(false); }} /> : (
+              <Pressable onPress={() => setPickingCurrency(true)} accessibilityRole="button" accessibilityLabel={`${selected.name}. Change it`} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, borderRadius: 14, borderWidth: 1.5, borderColor: c('primary'), backgroundColor: c('primary', 0.08) }, pressed && { opacity: 0.8 }]}>
+                <Text maxFontSizeMultiplier={1.2} style={[num(700), { fontSize: 28, minWidth: 46, textAlign: 'center', color: c('fg') }]}>{selected.symbol}</Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 16, fontFamily: ff.semi, color: c('fg') }}>{`${selected?.country} — ${selected?.code}`}</Text>
-                  <Text style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }}>{selected?.name}</Text>
+                  <Text style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>{selected.name}</Text>
+                  <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{`${selected.country} · ${selected.code}`}</Text>
                 </View>
-                <Text style={{ fontSize: 13, fontFamily: ff.med, color: c('primary') }}>Change</Text>
+                <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('primary') }}>Change</Text>
               </Pressable>
-            ) : (
-              <>
-                <Input leading="search" placeholder="Search currencies…" value={search} onChange={setSearch} />
-                <View style={{ marginTop: 12, gap: 8 }}>
-                  {filtered.map((cur) => {
-                    const active = currency === cur.code;
-                    return (
-                      <Pressable key={cur.code} onPress={() => { chooseCurrency(cur.code); setPickingCurrency(false); setSearch(''); }} style={{ paddingVertical: 12, paddingHorizontal: 14, borderRadius: 11, borderWidth: 2, borderColor: active ? c('primary') : c('border'), backgroundColor: active ? c('primary', 0.08) : c('surface'), flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                          <Text style={[num(600), { fontSize: 18, width: 28, textAlign: 'center', color: c('fg') }]}>{cur.symbol}</Text>
-                          <View>
-                            <Text style={{ fontSize: 13, fontFamily: ff.med, color: c('fg') }}>{`${cur.country} — ${cur.code}`}</Text>
-                            <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 1 }}>{cur.name}</Text>
-                          </View>
-                        </View>
-                        {active ? (
-                          <View style={{ width: 20, height: 20, borderRadius: 9999, backgroundColor: c('primary'), alignItems: 'center', justifyContent: 'center' }}>
-                            <Icon name="check" size={12} color="#fff" stroke={2.5} />
-                          </View>
-                        ) : null}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </>
             )}
           </View>
         ) : null}
       </ScrollView>
 
-      {/* Footer */}
-      <View style={{ marginTop: 20, gap: 10 }}>
-        {name === 'Currency' ? (
-          <>
-            <Button block size="lg" icon="sparkles" onPress={() => finish('signup')}>Create your account</Button>
-            <Pressable onPress={() => finish('signin')} accessibilityRole="button" style={{ padding: 10, alignItems: 'center' }}>
-              <Text style={{ color: c('fgMuted'), fontSize: 13, fontFamily: ff.med }}>I already have an account</Text>
-            </Pressable>
-          </>
-        ) : (
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {step > 0 ? <View style={{ flex: 1 }}><Button block size="lg" variant="outline" onPress={() => setStep(step - 1)}>Back</Button></View> : null}
-            <View style={{ flex: step > 0 ? 1.4 : 1 }}>
-              <Button block size="lg" onPress={next} disabled={name === 'Goal' && intents.length === 0}>Continue</Button>
-            </View>
-          </View>
-        )}
+      <View style={{ paddingHorizontal: 20, paddingTop: 12, gap: 8 }}>
+        {name === 'Currency' ? <Button block size="lg" onPress={() => finish('signup')}>Create an account</Button>
+          : <Button block size="lg" onPress={next}>{name === 'Goal' && !intents.length ? 'Skip' : 'Continue'}</Button>}
+        {/* On every step: someone coming back should not sit through the questions. */}
+        <View style={{ alignItems: 'center' }}><LinkButton onPress={() => finish('signin')}>I already have an account</LinkButton></View>
       </View>
     </View>
   );

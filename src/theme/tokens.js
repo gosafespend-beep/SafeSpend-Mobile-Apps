@@ -1,4 +1,4 @@
-/* Safe Spend — design tokens.
+/* SafeSpend design tokens.
    Ported from the Claude Design handoff (colors_and_type.css / components.jsx).
    Supports light + dark themes: emerald accent + money-color semantics on either
    deep blue-black or clean white surfaces. Currency uses JetBrains Mono. */
@@ -21,13 +21,16 @@ export const motion = {
   springBouncy: { friction: 5, tension: 160 }, // press-back, pulses
 };
 
+/* Every text/background pair below passes WCAG AA (4.5:1); see the contrast
+   test in lib/__tests__/design.test.js before changing one. */
 /* ── Raw HSL token triplets ("H S% L%") per theme ──────────────── */
-const TOK_DARK = {
+export const TOK_DARK = {
   primary:          '168 76% 42%', // brand emerald
+  onPrimary:        '222 47% 8%',  // text and icons ON a primary or red fill
   income:           '158 64% 45%', // money in (green)
-  expense:          '350 70% 55%', // money out (rose-red)
-  savings:          '45 93% 47%',  // savings (amber)
-  warning:          '38 92% 50%',  // bills / caution (orange)
+  expense:          '350 85% 68%', // money out, and real problems
+  savings:          '45 93% 52%',  // savings (amber)
+  warning:          '38 92% 55%',  // bills / caution (orange)
   bg:               '222 32% 6%',  // page background
   surface:          '222 28% 10%', // card
   surfaceHover:     '222 26% 13%',
@@ -36,17 +39,19 @@ const TOK_DARK = {
   surfaceMuted:     '222 22% 16%',
   input:            '222 24% 13%',
   fg:               '210 40% 98%', // primary text
-  fgMuted:          '215 20% 50%', // secondary text
+  fgMuted:          '215 20% 68%', // secondary text
   border:           '222 20% 16%',
   borderSubtle:     '222 20% 12%',
+  swatchIdle:       '222 18% 32%', // unselected icon tile, under a white icon
 };
 
-const TOK_LIGHT = {
-  primary:          '168 74% 38%', // emerald, darkened for white-bg contrast
-  income:           '158 64% 38%',
-  expense:          '350 68% 50%',
-  savings:          '38 92% 42%',
-  warning:          '32 90% 45%',
+export const TOK_LIGHT = {
+  primary:          '168 84% 25%', // emerald, darkened for white-bg contrast
+  onPrimary:        '0 0% 100%',
+  income:           '158 72% 26%',
+  expense:          '350 74% 42%',
+  savings:          '36 95% 28%',
+  warning:          '28 92% 32%',
   bg:               '210 40% 98%', // page background (near-white)
   surface:          '0 0% 100%',   // card (white)
   surfaceHover:     '210 40% 95%',
@@ -55,9 +60,10 @@ const TOK_LIGHT = {
   surfaceMuted:     '210 36% 93%',
   input:            '210 38% 97%',
   fg:               '222 34% 12%', // primary text (near-black)
-  fgMuted:          '215 16% 42%', // secondary text
+  fgMuted:          '215 19% 36%', // secondary text
   border:           '214 22% 88%',
   borderSubtle:     '214 22% 92%',
+  swatchIdle:       '215 16% 46%',
 };
 
 /* Active palette — a single mutable object so `c()`/`hsl()` (called at render)
@@ -102,6 +108,10 @@ export function c(key, a) {
    Hex values (e.g. '#22c55e') are passed through; alpha on hex falls back to alpha(). */
 export function hsl(t, a) {
   if (typeof t === 'string' && t[0] === '#') return a === undefined ? t : alpha(t, a);
+  // Already a colour string, e.g. from an earlier hsl() call: use it as it is.
+  // Re-parsing it as a triplet gave grey, which is how the Reports donut lost
+  // all of its colours.
+  if (typeof t === 'string' && /^(hsl|rgb)/.test(t)) return a === undefined ? t : alpha(t, a);
   const [h, s, l] = parseTriplet(t);
   return a === undefined ? `hsl(${h}, ${s}%, ${l}%)` : `hsla(${h}, ${s}%, ${l}%, ${a})`;
 }
@@ -117,6 +127,10 @@ export function alpha(color, a) {
     const g = parseInt(hex.slice(2, 4), 16);
     const b = parseInt(hex.slice(4, 6), 16);
     return `rgba(${r}, ${g}, ${b}, ${a})`;
+  }
+  if (color.startsWith('rgb')) {
+    const n = color.match(/[\d.]+/g) || [0, 0, 0];
+    return `rgba(${n[0]}, ${n[1]}, ${n[2]}, ${a})`;
   }
   if (color.startsWith('hsl')) {
     const n = color.match(/[\d.]+/g) || [0, 0, 0];
@@ -140,10 +154,21 @@ export const ff = {
   monoBold: 'JetBrainsMono_700Bold',
 };
 
+/* The seven text sizes. Anything else is flagged by the design test.
+   11 fine print and tab labels · 13 secondary · 15 body · 17 titles
+   22 screen figures · 28 headline · 40 the Safe to Spend number */
+export const SIZES = [11, 13, 15, 17, 22, 28, 40];
+
 /* tabular-nums money style. `num(700)` → bold mono with aligned figures. */
 export function num(weight = 600) {
   const fam = weight >= 700 ? ff.monoBold : weight >= 600 ? ff.monoSemi : weight >= 500 ? ff.mono : ff.monoReg;
   return { fontFamily: fam, fontVariant: ['tabular-nums'] };
+}
+
+/** Same, for text that mixes amounts and words ("$20 left"): words in the
+ *  number font look like code, so those use the text font with even digits. */
+export function numText(text, weight = 600) {
+  return /\s[a-z]{2,}/.test(String(text)) ? { fontFamily: weight >= 700 ? ff.bold : ff.semi, fontVariant: ['tabular-nums'] } : num(weight);
 }
 
 /* ── Radii (px) ─────────────────────────────────────────────── */

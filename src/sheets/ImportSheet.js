@@ -1,106 +1,84 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, ActivityIndicator, Alert } from 'react-native';
-import { FormSheet, SegmentField } from '../components/FormSheet';
-import { c, ff } from '../theme/tokens';
+import { FormSheet } from '../components/FormSheet';
+import { OptionCards, useFormSave } from '../components/fields';
+import { c, ff, num } from '../theme/tokens';
+import { formatDate } from '../lib/date';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
+import { useToast } from '../contexts/ToastContext';
 import { pickAndValidateBackup, importBackup } from '../lib/dataManagement';
 
 const LABELS = {
   accounts: 'Accounts', categories: 'Categories', income_categories: 'Income categories',
   expenses: 'Expenses', incomes: 'Income', transfers: 'Transfers', budgets: 'Budgets',
   savings_goals: 'Goals', goal_contributions: 'Goal contributions', debts: 'Debts',
-  debt_payments: 'Debt payments', bills: 'Bills', bill_statuses: 'Bill statuses',
-  recurring_transactions: 'Recurring', assets: 'Assets', liabilities: 'Liabilities',
-  networth_snapshots: 'Net-worth snapshots',
+  debt_payments: 'Debt payments', bills: 'Bills', bill_statuses: 'Bill payments',
+  recurring_transactions: 'Repeating items', assets: 'Things you own', liabilities: 'Things you owe',
+  networth_snapshots: 'Net worth history',
 };
 
+/**
+ * Restore a backup. Adding to what is there is the default; replacing deletes
+ * things, so it is a second choice, says so, and asks again.
+ */
 export default function ImportSheet({ open, onClose, bottomInset = 0 }) {
   const { user } = useAuth();
   const { bump } = useRefresh();
-  const [stage, setStage] = useState('picking'); // picking | preview | importing
+  const { show } = useToast();
   const [preview, setPreview] = useState(null);
-  const [mode, setMode] = useState('replace');
+  const [mode, setMode] = useState('merge');
+  const { saving, error, setError, run } = useFormSave(open);
 
-  const start = useCallback(async () => {
-    setStage('picking');
-    setPreview(null);
+  const choose = async () => {
+    setError(null);
     try {
-      const result = await pickAndValidateBackup();
-      if (!result) { onClose && onClose(); return; }
-      setPreview(result);
-      setStage('preview');
-    } catch (e) {
-      Alert.alert('Import failed', e.message);
-      onClose && onClose();
-    }
-  }, [onClose]);
+      const picked = await pickAndValidateBackup();
+      if (picked) setPreview(picked);
+      else if (!preview && onClose) onClose();
+    } catch (e) { setError(e.message); }
+  };
+  useEffect(() => { if (open) { setPreview(null); setMode('merge'); choose(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (open) start(); }, [open]);
-
-  const runImport = async () => {
-    setStage('importing');
-    try {
-      await importBackup(user.id, preview.data, mode);
-      bump();
-      Alert.alert('Import complete', `Restored ${preview.total} records.`);
-      onClose && onClose();
-    } catch (e) {
-      Alert.alert('Import failed', e.message);
-      setStage('preview');
-    }
+  const restore = async () => {
+    const ok = await run(() => importBackup(user.id, preview.data, mode));
+    bump(); // some of it may have been written even when it stopped part-way
+    if (!ok) return;
+    show(`Restored ${preview.total} entries`, { icon: 'check' });
+    if (onClose) onClose();
+  };
+  const save = () => {
+    if (!preview) { choose(); return; }
+    if (mode === 'merge') { restore(); return; }
+    Alert.alert('Delete everything not in this backup?', 'Anything you added after the backup was made will be deleted for good.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Replace all', style: 'destructive', onPress: restore },
+    ]);
   };
 
-  const busy = stage !== 'preview';
-
   return (
-    <FormSheet
-      open={open}
-      onClose={busy && stage === 'importing' ? undefined : onClose}
-      title="Import backup"
-      onSave={stage === 'preview' ? runImport : undefined}
-      saving={busy}
-      saveLabel={stage === 'importing' ? 'Importing…' : 'Import data'}
-      bottomInset={bottomInset}
-    >
-      {stage === 'picking' ? (
+    <FormSheet open={open} onClose={saving ? undefined : onClose} title="Restore a backup" onSave={save} saving={saving} saveLabel={!preview ? 'Choose a file' : mode === 'merge' ? 'Restore' : 'Replace all'} saveVariant={preview && mode === 'replace' ? 'destructive' : 'primary'} error={error} bottomInset={bottomInset}>
+      {!preview && !error ? (
         <View style={{ padding: 24, alignItems: 'center', gap: 10 }}>
           <ActivityIndicator color={c('primary')} />
-          <Text style={{ fontSize: 13, color: c('fgMuted') }}>Reading file…</Text>
+          <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>Reading the file…</Text>
         </View>
       ) : null}
-
       {preview ? (
         <>
-          {preview.exportedAt ? (
-            <Text style={{ fontSize: 12, color: c('fgMuted') }}>
-              Backup from {new Date(preview.exportedAt).toLocaleDateString()}
-            </Text>
-          ) : null}
-
-          <SegmentField
-            label="Import mode"
-            options={[{ value: 'replace', label: 'Replace all' }, { value: 'merge', label: 'Merge' }]}
-            value={mode}
-            onChange={setMode}
-          />
-          <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: -6, lineHeight: 16 }}>
-            {mode === 'replace'
-              ? 'Deletes your current data first, then restores the backup.'
-              : 'Adds and updates records from the backup, keeping your current data.'}
-          </Text>
-
+          {preview.exportedAt ? <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fg') }}>{`Backup made on ${formatDate(new Date(preview.exportedAt), 'medium')}`}</Text> : null}
+          <OptionCards value={mode} onChange={setMode} options={[
+            { value: 'merge', label: 'Add to what I have', hint: 'Nothing is deleted. Entries in both places go back to how they were in the backup.' },
+            { value: 'replace', label: 'Replace everything', hint: 'Deletes whatever is not in the backup.' },
+          ]} />
           <View style={{ borderRadius: 12, backgroundColor: c('surfaceSecondary'), overflow: 'hidden' }}>
             {Object.entries(preview.counts).map(([t, n], i) => (
-              <View key={t} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 9, paddingHorizontal: 14, borderTopWidth: i ? 1 : 0, borderTopColor: c('border', 0.4) }}>
-                <Text style={{ fontSize: 13, color: c('fg') }}>{LABELS[t] || t}</Text>
-                <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>{n}</Text>
+              <View key={t} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 10, paddingHorizontal: 14, borderTopWidth: i ? 1 : 0, borderTopColor: c('border', 0.4) }}>
+                <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fg') }}>{LABELS[t] || t}</Text>
+                <Text style={[num(600), { fontSize: 13, color: c('fgMuted') }]}>{n}</Text>
               </View>
             ))}
           </View>
-          <Text style={{ fontSize: 12, fontFamily: ff.semi, color: c('fg'), textAlign: 'right' }}>
-            {preview.total} records total
-          </Text>
         </>
       ) : null}
     </FormSheet>

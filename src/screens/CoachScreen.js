@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { c, ff, alpha, R } from '../theme/tokens';
-import { Icon } from '../components';
+import { c, ff, R } from '../theme/tokens';
+import { Icon, Button } from '../components';
+import Mascot from '../components/Mascot';
+import { isNetworkError } from '../lib/query';
 import { supabase } from '../lib/supabase';
 import { track } from '../lib/analytics';
 import { haptics } from '../lib/haptics';
@@ -14,9 +16,12 @@ import { useGoals } from '../hooks/useGoals';
 import { useDebts } from '../hooks/useDebts';
 import { buildCoachContext, COACH_SUGGESTIONS } from '../lib/coachContext';
 
-// Shown when the coach can't be reached yet — the edge function isn't deployed,
-// Gemini is unconfigured, or the network dropped. Kept warm and non-alarming.
-const WARMING = 'Your coach is warming up — this feature is being switched on. Please try again in a bit.';
+/** Say which of the three it was: no connection, too many questions, or us. */
+const failure = (e) => {
+  if (isNetworkError(e)) return 'No connection. Your question is still here, so try again when you’re online.';
+  if (e?.context?.status === 429) return 'That’s all the questions for now. Try again a little later.';
+  return 'The coach couldn’t answer just now. This is on our side. Please try again in a few minutes.';
+};
 
 /** One chat bubble. Coach on the left (surface), user on the right (primary). */
 function Bubble({ role, text, soft }) {
@@ -36,32 +41,21 @@ function Bubble({ role, text, soft }) {
           paddingVertical: 10,
         }}
       >
-        <Text style={{ fontSize: 14.5, lineHeight: 21, color: isUser ? '#fff' : (soft ? c('fgMuted') : c('fg')) }}>{text}</Text>
+        <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: isUser ? c('onPrimary') : (soft ? c('fgMuted') : c('fg')) }}>{text}</Text>
       </View>
     </View>
   );
 }
 
-/** Premium gate — the coach is a Premium feature. */
+/** The coach comes with a plan. Say what it does before asking for money. */
 function CoachLocked({ onUpgrade }) {
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 16 }}>
-      <View style={{ width: 68, height: 68, borderRadius: 22, backgroundColor: c('primary', 0.14), alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="sparkles" size={30} color={c('primary')} />
-      </View>
-      <Text style={{ fontSize: 20, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>Meet your AI money coach</Text>
-      <Text style={{ fontSize: 14, lineHeight: 21, color: c('fgMuted'), textAlign: 'center', maxWidth: 320 }}>
-        Ask anything about your money — “Can I afford this?”, “Where did it go?”, “How do I hit my goal faster?” — and get answers grounded in your own numbers.
-      </Text>
-      <Pressable
-        onPress={onUpgrade}
-        accessibilityRole="button"
-        style={({ pressed }) => [{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 13, paddingHorizontal: 24, borderRadius: R.pill, backgroundColor: c('primary') }, pressed && { opacity: 0.9 }]}
-      >
-        <Icon name="sparkles" size={17} color="#fff" />
-        <Text style={{ fontSize: 15, fontFamily: ff.semi, color: '#fff' }}>Unlock the coach</Text>
-      </Pressable>
-    </View>
+    <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 14 }}>
+      <Mascot name="safe" height={140} />
+      <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>Ask about your own money</Text>
+      <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', maxWidth: 320 }}>“Can I afford this?” “Where did it go?” The coach answers from your numbers. It comes with a plan.</Text>
+      <Button size="lg" onPress={onUpgrade} style={{ alignSelf: 'center' }}>See plans</Button>
+    </ScrollView>
   );
 }
 
@@ -86,12 +80,13 @@ export default function CoachScreen() {
     requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
   }, []);
 
-  const ask = useCallback(async (raw) => {
+  const ask = useCallback(async (raw, retryOf = null) => {
     const question = String(raw || '').trim();
     if (!question || busy) return;
     haptics.impact();
     setInput('');
-    setMessages((m) => [...m, { id: `u${Date.now()}`, role: 'user', text: question }]);
+    // Asking again replaces the failed attempt instead of repeating it.
+    setMessages((m) => [...m.filter((x) => !x.soft && x.id !== retryOf), { id: `u${Date.now()}`, role: 'user', text: question }]);
     setBusy(true);
     track('coach_message', { len: question.length });
     const context = buildCoachContext(dash, {
@@ -102,16 +97,16 @@ export default function CoachScreen() {
     });
     // Send recent turns so the coach can handle follow-ups ("what about last
     // month?") — bounded to the last 6 messages to keep the request small.
-    const history = messages.slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'coach', text: String(m.text || '').slice(0, 400) }));
+    const history = messages.filter((x) => !x.soft && x.id !== retryOf).slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'coach', text: String(m.text || '').slice(0, 400) }));
     let reply;
     try {
       const { data: res, error } = await supabase.functions.invoke('ai-coach', { body: { question, context, history } });
       if (error) throw error;
       if (res?.answer) reply = { role: 'coach', text: res.answer };
-      else if (res?.error === 'premium_required') reply = { role: 'coach', text: 'The AI coach is a Premium feature. Unlock it to start chatting.', cta: true };
-      else reply = { role: 'coach', text: WARMING, soft: true };
-    } catch {
-      reply = { role: 'coach', text: WARMING, soft: true };
+      else if (res?.error === 'premium_required') reply = { role: 'coach', text: 'The coach comes with a plan.', cta: true };
+      else reply = { role: 'coach', text: failure(), soft: true, question };
+    } catch (e) {
+      reply = { role: 'coach', text: failure(e), soft: true, question };
     }
     setMessages((m) => [...m, { id: `c${Date.now()}`, ...reply }]);
     setBusy(false);
@@ -138,13 +133,8 @@ export default function CoachScreen() {
         {empty ? (
           <View style={{ flex: 1, justifyContent: 'center', gap: 14, paddingVertical: 24 }}>
             <View style={{ alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <View style={{ width: 56, height: 56, borderRadius: 18, backgroundColor: c('primary', 0.14), alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="sparkles" size={26} color={c('primary')} />
-              </View>
-              <Text style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>Ask your money coach</Text>
-              <Text style={{ fontSize: 13, lineHeight: 19, color: c('fgMuted'), textAlign: 'center', maxWidth: 300 }}>
-                Grounded in your real numbers. Try one of these to start:
-              </Text>
+              <Mascot name="safe" height={110} />
+              <Text accessibilityRole="header" style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>What would you like to know?</Text>
             </View>
             {COACH_SUGGESTIONS.map((s) => (
               <Pressable
@@ -154,31 +144,25 @@ export default function CoachScreen() {
                 style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 16, borderRadius: R.card, borderWidth: 1, borderColor: c('border'), backgroundColor: pressed ? c('surfaceHover') : c('surface') }]}
               >
                 <Icon name="messageCircle" size={17} color={c('primary')} />
-                <Text style={{ flex: 1, fontSize: 14, color: c('fg') }}>{s}</Text>
+                <Text style={{ flex: 1, fontSize: 15, fontFamily: ff.reg, color: c('fg') }}>{s}</Text>
                 <Icon name="chevronRight" size={15} color={c('fgMuted')} />
               </Pressable>
             ))}
           </View>
         ) : (
           <>
-            {messages.map((m) => (
+            {messages.map((m, i) => (
               <View key={m.id}>
                 <Bubble role={m.role} text={m.text} soft={m.soft} />
-                {m.cta ? (
-                  <Pressable
-                    onPress={() => presentPaywall('coach')}
-                    style={({ pressed }) => [{ alignSelf: 'flex-start', marginTop: -2, marginBottom: 10, paddingVertical: 9, paddingHorizontal: 16, borderRadius: R.pill, backgroundColor: c('primary') }, pressed && { opacity: 0.9 }]}
-                  >
-                    <Text style={{ fontSize: 13, fontFamily: ff.semi, color: '#fff' }}>Unlock the coach</Text>
-                  </Pressable>
-                ) : null}
+                {m.cta ? <Button size="sm" onPress={() => presentPaywall('coach')} style={{ alignSelf: 'flex-start', marginBottom: 10 }}>See plans</Button> : null}
+                {m.soft && i === messages.length - 1 && !busy ? <Button size="sm" variant="secondary" onPress={() => ask(m.question, messages[i - 1]?.id)} style={{ alignSelf: 'flex-start', marginBottom: 10 }}>Try again</Button> : null}
               </View>
             ))}
             {busy ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <View style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 16, borderBottomLeftRadius: 4, paddingHorizontal: 14, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <ActivityIndicator size="small" color={c('primary')} />
-                  <Text style={{ fontSize: 13, color: c('fgMuted') }}>Thinking…</Text>
+                  <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted') }}>Looking at your numbers…</Text>
                 </View>
               </View>
             ) : null}
@@ -192,10 +176,11 @@ export default function CoachScreen() {
           <TextInput
             value={input}
             onChangeText={setInput}
-            placeholder="Ask about your money…"
+            placeholder="Ask about your money"
+            accessibilityLabel="Your question"
             placeholderTextColor={c('fgMuted')}
             multiline
-            style={{ flex: 1, maxHeight: 120, minHeight: 44, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, fontSize: 14.5, color: c('fg'), backgroundColor: c('input'), borderWidth: 1, borderColor: c('border'), borderRadius: 22 }}
+            style={{ flex: 1, maxHeight: 120, minHeight: 44, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, fontSize: 15, fontFamily: ff.reg, color: c('fg'), backgroundColor: c('input'), borderWidth: 1, borderColor: c('border'), borderRadius: 22 }}
             onSubmitEditing={() => ask(input)}
             returnKeyType="send"
             editable={!busy}
@@ -207,11 +192,11 @@ export default function CoachScreen() {
             accessibilityLabel="Send"
             style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: input.trim() && !busy ? c('primary') : c('surfaceMuted'), alignItems: 'center', justifyContent: 'center' }}
           >
-            <Icon name="chevronUp" size={20} color={input.trim() && !busy ? '#fff' : c('fgMuted')} stroke={2.4} />
+            <Icon name="chevronUp" size={20} color={input.trim() && !busy ? c('onPrimary') : c('fgMuted')} stroke={2.4} />
           </Pressable>
         </View>
-        <Text style={{ fontSize: 10.5, color: c('fgMuted'), textAlign: 'center', marginTop: 7 }}>
-          Coach can make mistakes · not licensed financial advice
+        <Text style={{ fontSize: 13, lineHeight: 18, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', marginTop: 8 }}>
+          Answers can be wrong, and are not financial advice. Your question and a summary of your numbers go to an AI service.
         </Text>
       </View>
     </KeyboardAvoidingView>

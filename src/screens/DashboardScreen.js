@@ -1,330 +1,247 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, Pressable, Alert, StyleSheet } from 'react-native';
+import { View, Text, Pressable, Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LinearGradient } from 'expo-linear-gradient';
-import { c, hsl, ff, num, alpha } from '../theme/tokens';
-import { StatCard, Card, ListRow, ProgressBar, Donut, Badge, Icon, Button } from '../components';
-import { AnimatedNumber, Reveal } from '../components/motion';
-import { PeriodSelector } from '../components/PeriodSelector';
+import { c, hsl, ff, num, numText } from '../theme/tokens';
+import { StatCard, Card, ProgressBar, Donut, Badge, Icon, Button, LinkButton, ListRow } from '../components';
+import { Hero, HeroAmount } from '../components/Hero';
+import { TxnRow } from '../components/TxnRow';
+import { Reveal } from '../components/motion';
 import { InsightsCard } from '../components/InsightsCard';
-import { generateInsights } from '../lib/insights';
-import { money, moneyCompact } from '../lib/format';
-import { useDashboardData } from '../hooks/useDashboardData';
+import Mascot from '../components/Mascot';
 import { ErrorState } from '../components/ErrorState';
 import { ScreenSkeleton } from '../components/Skeleton';
+import { generateInsights } from '../lib/insights';
+import { money, moneyCompact } from '../lib/format';
+import { formatDate, daysUntil } from '../lib/date';
+import { hasNotificationPermission, requestNotifPermission, syncNotifications } from '../lib/notifications';
+import { useDashboardData } from '../hooks/useDashboardData';
+import { useProfileInfo } from '../hooks/useProfileInfo';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
 import { useCelebration } from '../contexts/CelebrationContext';
-import { useProfileInfo } from '../hooks/useProfileInfo';
+import { useToast } from '../contexts/ToastContext';
 
-// Checklist framing tuned to the goal picked in the pre-auth welcome.
-const INTENT_CHECKLIST = {
-  overspend: { title: 'Set up to stop overspending', order: ['account', 'txn', 'budget'] },
-  save: { title: 'Set up to reach your goal', order: ['account', 'txn', 'budget'] },
-  debt: { title: 'Set up to pay off debt', order: ['account', 'budget', 'txn'] },
-  track: { title: 'Get set up', order: ['account', 'txn', 'budget'] },
+const K = {
+  checklist: 'pref_checklist_dismissed',
+  email: 'pref_email_banner_dismissed',
+  intent: 'pref_intent',
+  reminders: 'pref_reminder_card_dismissed',
+  worth: 'pref_net_worth_was_negative',
+};
+const remember = (key, value = 'true') => AsyncStorage.setItem(key, value).catch(() => {});
+
+/** One request at a time: what it is, why, and one button. */
+function Notice({ icon, tone, title, body, action, onPress, onDismiss }) {
+  return (
+    <View style={{ padding: 14, gap: 12, borderRadius: 14, borderWidth: 1, borderColor: c(tone, 0.4), backgroundColor: c(tone, 0.08) }}>
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <Icon name={icon} size={20} color={c(tone)} style={{ marginTop: 1 }} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{title}</Text>
+          <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{body}</Text>
+        </View>
+        {onDismiss ? (
+          <Pressable onPress={onDismiss} hitSlop={14} accessibilityRole="button" accessibilityLabel={`Dismiss: ${title}`}><Icon name="x" size={18} color={c('fgMuted')} /></Pressable>
+        ) : null}
+      </View>
+      <Button size="sm" onPress={onPress} style={{ marginLeft: 32 }}>{action}</Button>
+    </View>
+  );
+}
+
+/** What is left to set up. Shows the next few steps, not a wall of ticks. */
+function SetupCard({ steps, onDismiss }) {
+  const done = steps.filter((s) => s.done).length;
+  return (
+    <Card title="Finish setting up" action={<LinkButton onPress={onDismiss} tone={c('fgMuted')} label="Hide the setup list">Hide</LinkButton>}>
+      <View style={{ gap: 6, paddingTop: 4, paddingBottom: 6 }}>
+        <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`${done} of ${steps.length} done`}</Text>
+        <ProgressBar value={(done / steps.length) * 100} />
+      </View>
+      {steps.filter((s) => !s.done).slice(0, 3).map((s) => (
+        <Pressable key={s.label} onPress={s.onPress} accessibilityRole="button" style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingVertical: 8, borderRadius: 10 }, pressed && { backgroundColor: c('surfaceHover') }]}>
+          <Icon name={s.icon} size={18} color={c('primary')} />
+          <Text style={{ flex: 1, fontSize: 15, fontFamily: ff.med, color: c('fg') }}>{s.label}</Text>
+          <Icon name="chevronRight" size={16} color={c('fgMuted')} />
+        </Pressable>
+      ))}
+    </Card>
+  );
+}
+
+const STATUS = {
+  safe: { tone: 'primary', badge: 'income', label: 'Comfortable' },
+  caution: { tone: 'warning', badge: 'warning', label: 'Careful' },
+  danger: { tone: 'expense', badge: 'expense', label: 'Short' },
 };
 
-function shortDate(iso) {
-  const d = new Date(iso);
-  const today = new Date();
-  const y = new Date(today); y.setDate(today.getDate() - 1);
-  const same = (a, b) => a.toDateString() === b.toDateString();
-  if (same(d, today)) return 'Today';
-  if (same(d, y)) return 'Yesterday';
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(d);
-}
-
-/** Read-only wall banner — the app is view-only until the user subscribes. */
-function ReadOnlyBanner({ trialEligible, onPress }) {
+/** The number people open the app for. Tapping it shows the sum behind it. */
+function SafeToSpend({ available, approx, m, onOpen, onAddAccount }) {
+  if (available.status === 'new') {
+    return (
+      <Hero style={{ alignItems: 'center', gap: 8 }}>
+        <Mascot name="wallet" height={110} />
+        <Text accessibilityRole="header" style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg'), textAlign: 'center' }}>Your Safe to Spend shows here</Text>
+        <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>{`${available.statusMessage}.`}</Text>
+        <Button icon="plus" onPress={onAddAccount} style={{ alignSelf: 'center', marginTop: 4 }}>Add my balance</Button>
+      </Hero>
+    );
+  }
+  const s = STATUS[available.status] || STATUS.safe;
+  const amount = `${approx}${m(available.availableToSpend)}`;
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: c('savings', 0.4), backgroundColor: c('savings', 0.08) }, pressed && { opacity: 0.9 }]}>
-      <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: c('savings', 0.18), alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="sparkles" size={17} color={c('savings')} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('fg') }}>{trialEligible ? 'Start your free trial' : 'Subscribe to keep going'}</Text>
-        <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 1 }}>{trialEligible ? 'Unlock logging and every feature free for 7 days.' : 'Your account is read-only — subscribe to log again.'}</Text>
-      </View>
-      <Button size="sm" onPress={onPress}>{trialEligible ? 'Try free' : 'Subscribe'}</Button>
-    </Pressable>
-  );
-}
-
-/** Entry to the AI money coach — a contextual, always-available invitation. */
-function AskCoachCard({ onPress }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel="Ask your AI money coach"
-      style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: c('primary', 0.3), backgroundColor: c('primary', 0.07) }, pressed && { opacity: 0.9 }]}
-    >
-      <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: c('primary', 0.16), alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="sparkles" size={18} color={c('primary')} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: 13.5, fontFamily: ff.semi, color: c('fg') }}>Ask your money coach</Text>
-        <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 1 }}>“Can I afford it?” · “Where did my money go?”</Text>
-      </View>
-      <Icon name="chevronRight" size={16} color={c('primary')} />
-    </Pressable>
-  );
-}
-
-/** Non-blocking nudge to verify a new account's email — dismissible, not a wall. */
-function VerifyEmailBanner({ onResend, onDismiss }) {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: c('warning', 0.4), backgroundColor: c('warning', 0.08) }}>
-      <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: c('warning', 0.18), alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="mail" size={17} color={c('warning')} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('fg') }}>Verify your email</Text>
-        <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 1 }}>Secure your account and unlock password recovery.</Text>
-      </View>
-      <Button size="sm" variant="secondary" onPress={onResend}>Resend</Button>
-      <Pressable onPress={onDismiss} hitSlop={8} accessibilityRole="button" accessibilityLabel="Dismiss email verification reminder">
-        <Icon name="x" size={16} color={c('fgMuted')} />
-      </Pressable>
-    </View>
-  );
-}
-
-/** First-run activation funnel — self-checks and disappears once set up. */
-function ActivationChecklist({ steps, onDismiss, title = 'Get set up' }) {
-  const doneCount = steps.filter((s) => s.done).length;
-  return (
-    <View style={{ borderRadius: 14, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('primary', 0.25), padding: 16, overflow: 'hidden' }}>
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, backgroundColor: c('primary') }} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ width: 28, height: 28, borderRadius: 8, backgroundColor: c('primary', 0.18), alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="sparkles" size={16} color={c('primary')} />
-          </View>
-          <View>
-            <Text style={{ fontSize: 14, fontFamily: ff.semi, color: c('fg') }}>{title}</Text>
-            <Text style={{ fontSize: 11, color: c('fgMuted') }}>{`${doneCount} of ${steps.length} done`}</Text>
-          </View>
+    <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`Safe to Spend, ${amount}. ${available.statusMessage}`} accessibilityHint="Shows how this is worked out" style={({ pressed }) => pressed && { opacity: 0.88 }}>
+      <Hero tone={c(s.tone)}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+          <Text style={{ flexShrink: 1, fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>Safe to Spend</Text>
+          <Badge variant={s.badge}>{s.label}</Badge>
         </View>
-        <Pressable onPress={onDismiss} hitSlop={8} accessibilityRole="button" accessibilityLabel="Dismiss setup checklist">
-          <Icon name="x" size={16} color={c('fgMuted')} />
-        </Pressable>
-      </View>
-      <View style={{ gap: 8 }}>
-        {steps.map((s) => (
-          <Pressable
-            key={s.label}
-            onPress={s.done ? undefined : s.onPress}
-            disabled={s.done}
-            accessibilityRole="button"
-            accessibilityLabel={s.label}
-            style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: s.done ? 'transparent' : c('surfaceSecondary') }, pressed && !s.done && { backgroundColor: c('surfaceHover') }]}
-          >
-            <View style={{ width: 22, height: 22, borderRadius: 9999, borderWidth: 2, borderColor: s.done ? c('income') : c('fgMuted'), backgroundColor: s.done ? c('income') : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-              {s.done ? <Icon name="check" size={12} color="#fff" stroke={2.5} /> : null}
-            </View>
-            <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.med, color: s.done ? c('fgMuted') : c('fg'), textDecorationLine: s.done ? 'line-through' : 'none' }}>{s.label}</Text>
-            {!s.done ? <Icon name="chevronRight" size={16} color={c('fgMuted')} /> : null}
-          </Pressable>
-        ))}
-      </View>
-    </View>
+        <HeroAmount value={available.availableToSpend} format={(n) => `${approx}${m(n)}`} color={c(s.tone)} size={40} />
+        <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.med, color: c('fg'), marginTop: 4 }}>
+          {available.dailySafe > 0 ? `${m(available.dailySafe)} a day for ${available.daysRemaining} day${available.daysRemaining === 1 ? '' : 's'}` : available.statusMessage}
+        </Text>
+        {available.dailySafe > 0 ? <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{available.statusMessage}</Text> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: c('border') }}>
+          <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.semi, color: c('primary') }}>How this is worked out</Text>
+          <Icon name="chevronRight" size={16} color={c('primary')} />
+        </View>
+      </Hero>
+    </Pressable>
   );
 }
+
+const when = (date) => {
+  const d = daysUntil(date);
+  if (d < 0) return `Was due ${formatDate(date)}`;
+  return d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : formatDate(date);
+};
 
 export default function DashboardScreen({ onOpenTxn, onGoTab, onAdd }) {
-  const { data, loading, error, reload } = useDashboardData();
+  const { data, error, reload } = useDashboardData();
   const { settings } = useSettings();
-  const { isEmailVerified, resendVerification } = useAuth();
+  const { user, isEmailVerified, resendVerification } = useAuth();
   const { canWrite, trialEligible, presentPaywall, loading: entLoading } = useEntitlement();
   const { celebrate } = useCelebration();
+  const { show } = useToast();
   const { name } = useProfileInfo();
-  const [checklistDismissed, setChecklistDismissed] = useState(false);
-  const [emailDismissed, setEmailDismissed] = useState(false);
-  const [intent, setIntent] = useState(null);
-  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [prefs, setPrefs] = useState(null);
+  const [canRemind, setCanRemind] = useState(true);
   const cur = settings.currency;
-  const m = (n, opts = {}) => money(n, { ...opts, currency: cur });
+  const m = (n) => money(n, { currency: cur });
   const mc = (n) => moneyCompact(n, cur);
   const go = (route) => onGoTab && onGoTab(route);
 
-  // Dismiss state is persisted so these nudges don't reappear on every launch.
   useEffect(() => {
-    AsyncStorage.multiGet(['pref_checklist_dismissed', 'pref_email_banner_dismissed', 'pref_intent'])
-      .then((pairs) => {
-        const map = Object.fromEntries(pairs);
-        if (map.pref_checklist_dismissed === 'true') setChecklistDismissed(true);
-        if (map.pref_email_banner_dismissed === 'true') setEmailDismissed(true);
-        if (map.pref_intent) setIntent(map.pref_intent);
-      })
-      .catch(() => {})
-      .finally(() => setPrefsLoaded(true));
+    AsyncStorage.multiGet([K.checklist, K.email, K.intent, K.reminders])
+      .then((pairs) => setPrefs(Object.fromEntries(pairs))).catch(() => setPrefs({}));
+    hasNotificationPermission().then(setCanRemind).catch(() => {});
   }, []);
+  const dismiss = (key) => { setPrefs((p) => ({ ...p, [key]: 'true' })); remember(key); };
 
-  // A quiet, earned milestone: the first time net worth turns positive (and the
-  // user has some activity), celebrate climbing into the green — once, ever.
+  // Once ever, and only for someone who climbed out of the red: it used to fire
+  // for every new person who typed a balance above zero.
+  const balance = data?.balance;
   useEffect(() => {
-    if (!data) return;
-    const hasActivity = data.txns?.length > 0 || data.totalIncome > 0 || data.totalExpenses > 0;
-    if (data.balance > 0 && hasActivity) {
-      AsyncStorage.getItem('pref_nw_positive').then((seen) => {
-        if (seen == null) { celebrate("You're in the green! 🌱"); AsyncStorage.setItem('pref_nw_positive', 'true').catch(() => {}); }
-      }).catch(() => {});
-    }
-  }, [data?.balance]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (balance == null) return;
+    AsyncStorage.getItem(K.worth).then((was) => {
+      if (was === 'done') return;
+      if (balance < 0) remember(K.worth, 'yes');
+      else if (was === 'yes' && balance > 0) { remember(K.worth, 'done'); celebrate('You now own more than you owe.'); }
+    }).catch(() => {});
+  }, [balance]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const dismissChecklist = () => { setChecklistDismissed(true); AsyncStorage.setItem('pref_checklist_dismissed', 'true').catch(() => {}); };
-  const dismissEmail = () => { setEmailDismissed(true); AsyncStorage.setItem('pref_email_banner_dismissed', 'true').catch(() => {}); };
-  const resendEmail = async () => {
+  if (!data) return error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton />;
+
+  const { accountCount, totalIncome, totalExpenses, net, categories, totalBudget, budgetSpent, txns, available, multiCurrency, everLogged, has } = data;
+  const approx = multiCurrency ? '≈ ' : '';
+
+  const intents = String(prefs?.[K.intent] || '').split(',').filter(Boolean);
+  const steps = [
+    { label: 'Add an account', icon: 'wallet', done: accountCount > 0, onPress: () => go('accounts') },
+    { label: 'Log something you spent', icon: 'receipt', done: everLogged, onPress: () => onAdd && onAdd() },
+    { label: 'Add your pay', icon: 'banknote', done: has.pay || totalIncome > 0, onPress: () => go('upcoming') },
+    { label: 'Add a bill', icon: 'calendar', done: has.bill, onPress: () => go('upcoming') },
+    intents.includes('debt') && { label: 'Add what you owe', icon: 'creditCard', done: has.debt, onPress: () => go('debts') },
+    intents.includes('save') && { label: 'Set a savings goal', icon: 'target', done: has.goal, onPress: () => go('goals') },
+    { label: 'Set a budget', icon: 'pieChart', done: totalBudget > 0, onPress: () => go('budget') },
+  ].filter(Boolean);
+
+  const askReminders = async () => {
+    const ok = await requestNotifPermission();
+    setCanRemind(ok);
+    dismiss(K.reminders);
+    if (ok) { syncNotifications(user?.id).catch(() => {}); show('Bill reminders are on', { icon: 'bell' }); }
+  };
+  const resend = async () => {
     const { error: e } = await resendVerification();
-    Alert.alert(e ? 'Could not send' : 'Email sent', e ? e.message : 'Check your inbox for the verification link.');
+    Alert.alert(e ? 'Not sent' : 'Email sent', e ? 'Please try again in a minute.' : 'Open the link in your inbox to confirm your address.');
   };
 
-  if (error && !data) return <ErrorState onRetry={reload} />;
-  if (!data) return <ScreenSkeleton />;
-
-  const { balance, accountCount, totalIncome, totalExpenses, net, categories, totalBudget, txns, available, multiCurrency } = data;
-  const approx = multiCurrency ? '≈ ' : ''; // totals converted from mixed currencies
-  const insights = generateInsights(data);
-  const totalSpent = categories.reduce((s, x) => s + x.total, 0);
-  const segments = totalSpent > 0 ? categories.map((x) => ({ color: x.color, share: x.total / totalSpent })) : [];
-  const savingsRate = totalIncome > 0 ? Math.round((net / totalIncome) * 100) : 0;
-  const budgetUse = totalBudget > 0 ? Math.round((totalExpenses / totalBudget) * 100) : 0;
-
-  const hasTxns = txns.length > 0 || totalIncome > 0 || totalExpenses > 0;
-  // Show until every foundational step is done (the old extra clause made the
-  // "Set a budget" step unreachable as a trigger).
-  const showChecklist = prefsLoaded && !checklistDismissed && (accountCount === 0 || !hasTxns || totalBudget === 0);
-  const checklistCfg = INTENT_CHECKLIST[intent] || INTENT_CHECKLIST.track;
-  const stepById = {
-    account: { label: 'Add an account', done: accountCount > 0, onPress: () => go('accounts') },
-    txn: { label: 'Log your first transaction', done: hasTxns, onPress: () => onAdd && onAdd() },
-    budget: { label: 'Set a budget', done: totalBudget > 0, onPress: () => go('budget') },
-  };
-  const steps = checklistCfg.order.map((k) => stepById[k]);
-  const showEmailBanner = prefsLoaded && !isEmailVerified && !emailDismissed;
-
-  const tone = available.status === 'danger' ? c('expense') : available.status === 'caution' ? c('warning') : c('primary');
-  const badgeVariant = available.status === 'danger' ? 'expense' : available.status === 'caution' ? 'warning' : 'income';
-  const badgeLabel = available.status === 'danger' ? 'Shortfall' : available.status === 'caution' ? 'Caution' : 'Healthy';
+  // At most one of these at a time, the most important first.
+  let notice = null;
+  if (!prefs) notice = null;
+  else if (!entLoading && !canWrite) {
+    notice = <Notice icon="lock" tone="primary" title={trialEligible ? 'Start your free trial to add entries' : 'Subscribe to add entries'} body={trialEligible ? 'You can look around now. Adding and editing needs a plan, and the first 7 days are free.' : 'Everything you saved is still here to read.'} action={trialEligible ? 'Try 7 days free' : 'See plans'} onPress={() => presentPaywall('read_only_banner')} />;
+  } else if (!isEmailVerified && prefs[K.email] !== 'true') {
+    notice = <Notice icon="mail" tone="warning" title="Confirm your email" body="Without it, you can’t reset a forgotten password." action="Send the link again" onPress={resend} onDismiss={() => dismiss(K.email)} />;
+  } else if (has.bill && !canRemind && prefs[K.reminders] !== 'true') {
+    notice = <Notice icon="bell" tone="primary" title="Get a reminder before bills are due" body="The day before, on this phone. Nothing else unless you ask for it." action="Turn on reminders" onPress={askReminders} onDismiss={() => dismiss(K.reminders)} />;
+  }
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const greetEmoji = hour < 12 ? '☀️' : hour < 18 ? '👋' : '🌙';
   const firstName = (name || '').trim().split(' ')[0];
+
+  const next = [
+    ...available.unpaidBillsList,
+    ...(available.lines.find((l) => l.key === 'recurring')?.items || []),
+    ...available.expectedIncomeList.map((x) => ({ ...x, income: true })),
+  ].sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 3);
+
+  const spentIn = categories.filter((k) => k.total > 0);
+  const totalSpent = spentIn.reduce((s, k) => s + k.total, 0);
+  const budgets = categories.filter((k) => k.budget > 0);
 
   return (
     <Reveal y={6} style={{ padding: 14, paddingBottom: 28, gap: 14 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: -2 }}>
-        <Text style={{ fontSize: 17, fontFamily: ff.bold, color: c('fg'), letterSpacing: -0.2 }} numberOfLines={1}>
-          {`${greeting}${firstName ? `, ${firstName}` : ''}`}
-        </Text>
-        <Text style={{ fontSize: 17 }}>{greetEmoji}</Text>
-      </View>
-      <PeriodSelector />
+      <Text accessibilityRole="header" numberOfLines={2} style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>{`${greeting}${firstName ? `, ${firstName}` : ''}`}</Text>
 
-      {!entLoading && !canWrite ? <ReadOnlyBanner trialEligible={trialEligible} onPress={() => presentPaywall('read_only_banner')} /> : null}
+      <SafeToSpend available={available} approx={approx} m={m} onOpen={() => go('safe-to-spend')} onAddAccount={() => go('accounts')} />
 
-      {showEmailBanner ? <VerifyEmailBanner onResend={resendEmail} onDismiss={dismissEmail} /> : null}
+      {notice}
+      {prefs && prefs[K.checklist] !== 'true' && steps.some((s) => !s.done) ? <SetupCard steps={steps} onDismiss={() => dismiss(K.checklist)} /> : null}
 
-      {showChecklist ? <ActivationChecklist steps={steps} title={checklistCfg.title} onDismiss={dismissChecklist} /> : null}
-
-      {/* Safe to Spend hero — the number people open the app for, so it leads. */}
-      <View style={{ borderRadius: 14, backgroundColor: c('surface'), borderWidth: 1, borderColor: alpha(tone, 0.4), padding: 16, overflow: 'hidden' }}>
-        <LinearGradient colors={[alpha(tone, 0.12), alpha(tone, 0.04), 'transparent']} locations={[0, 0.5, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, backgroundColor: tone }} />
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: alpha(tone, 0.18), alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="wallet" size={17} color={tone} />
-            </View>
-            <Text style={{ fontSize: 14, fontFamily: ff.semi, color: c('fg') }}>Safe to Spend</Text>
-          </View>
-          <Badge variant={badgeVariant} icon={available.status === 'safe' ? 'check' : undefined}>{badgeLabel}</Badge>
-        </View>
-        <AnimatedNumber value={available.availableToSpend} format={(n) => `${approx}${m(n)}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.3} style={[num(700), { fontSize: 34, letterSpacing: -0.4, color: tone }]} />
-        {available.dailySafe > 0 ? (
-          <Text maxFontSizeMultiplier={1.3} style={[num(500), { fontSize: 12, color: tone, marginTop: 4 }]}>{`${approx}${mc(available.dailySafe)}/day for ${available.daysRemaining} day${available.daysRemaining === 1 ? '' : 's'}`}</Text>
-        ) : null}
-        <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }}>{multiCurrency ? `${available.statusMessage} · converted to ${cur}` : available.statusMessage}</Text>
-        <View style={{ flexDirection: 'row', marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: c('border', 0.5) }}>
-          {[
-            { lbl: 'Available now', v: mc(available.liquidBalance), col: c('fg') },
-            { lbl: 'Bills due', v: mc(available.unpaidBillsThisMonth), col: c('expense') },
-            { lbl: 'Expected in', v: mc(available.expectedIncomeThisMonth), col: c('income') },
-            { lbl: 'Goal saving', v: mc(available.goalContributions), col: c('fgMuted') },
-          ].map((x) => (
-            <View key={x.lbl} style={{ flex: 1, alignItems: 'center' }}>
-              <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ fontSize: 10, color: c('fgMuted'), marginBottom: 2, textAlign: 'center' }}>{x.lbl}</Text>
-              <Text maxFontSizeMultiplier={1.2} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[num(600), { fontSize: 11, color: x.col }]}>{x.v}</Text>
-            </View>
+      {next.length ? (
+        <Card title="Coming up" padded={false} action={<LinkButton onPress={() => go('upcoming')} label="See everything coming up">See all</LinkButton>}>
+          {next.map((x, i) => (
+            <ListRow key={`${x.name}-${x.date}-${i}`} icon={x.income ? 'banknote' : 'calendar'} iconColor={x.income ? c('income') : c('fgMuted')} title={x.name} subtitle={when(x.date)}
+              right={`${x.income ? '+' : ''}${m(x.amount)}`} accent={x.income ? 'income' : daysUntil(x.date) < 0 ? 'problem' : undefined} onPress={() => go('upcoming')} last={i === next.length - 1} />
           ))}
-        </View>
-      </View>
-
-      <AskCoachCard onPress={() => go('coach')} />
-
-      {/* Stat grid — every number is a door. */}
-      <View style={{ gap: 10 }}>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <StatCard label="Accounts" variant="balance" amount={balance} format={(n) => `${approx}${mc(n)}`} subtitle={`${accountCount} account${accountCount === 1 ? '' : 's'}`} onPress={() => go('accounts')} />
-          <StatCard label="Income" variant="income" amount={totalIncome} format={(n) => `${approx}${mc(n)}`} subtitle={totalIncome > 0 ? `${savingsRate}% saved` : 'this month'} onPress={() => go('reports')} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <StatCard label="Expenses" variant="expense" amount={totalExpenses} format={(n) => `${approx}${mc(n)}`} subtitle={totalBudget > 0 ? `${budgetUse}% of budget` : 'this month'} onPress={() => go('reports')} />
-          <StatCard label="Net" variant="default" amount={net} format={(n) => `${approx}${mc(n)}`} subtitle={net >= 0 ? 'saved' : 'overspent'} onPress={() => go('log')} />
-        </View>
-      </View>
-
-      <InsightsCard insights={insights} />
-
-      {/* Spending by category */}
-      {categories.length > 0 ? (
-        <Card title="Spending by Category" action={<Pressable hitSlop={8} onPress={() => go('reports')}><Icon name="chevronRight" size={16} color={c('fgMuted')} /></Pressable>}>
-          <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center', paddingTop: 6 }}>
-            <Donut
-              segments={segments}
-              size={120}
-              center={
-                <View style={{ alignItems: 'center' }}>
-                  <Text style={{ fontSize: 9, fontFamily: ff.semi, letterSpacing: 0.7, textTransform: 'uppercase', color: c('fgMuted') }}>Total</Text>
-                  <Text style={[num(700), { fontSize: 15, color: c('fg') }]}>{mc(totalSpent)}</Text>
-                </View>
-              }
-            />
-            <View style={{ flex: 1, gap: 8 }}>
-              {categories.slice(0, 5).map((s) => (
-                <View key={s.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 9999, backgroundColor: hsl(s.color) }} />
-                  <Text style={{ flex: 1, fontSize: 12, color: c('fg') }} numberOfLines={1}>{s.name}</Text>
-                  <Text style={[num(600), { fontSize: 12, color: c('fg') }]}>{mc(s.total)}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
         </Card>
       ) : null}
 
-      {/* Budget status */}
-      {categories.some((cat) => cat.budget > 0) ? (
-        <Card title="Budget Status" action={<Text style={[num(400), { fontSize: 11, color: c('fgMuted') }]}>{mc(totalExpenses)} / {mc(totalBudget)}</Text>}>
-          <View style={{ gap: 10, marginTop: 4 }}>
-            {categories.filter((cat) => cat.budget > 0).slice(0, 4).map((cat) => {
-              const pct = Math.min(100, (cat.total / cat.budget) * 100);
-              const over = cat.total > cat.budget;
-              const barColor = over ? c('expense') : pct > 80 ? c('warning') : hsl(cat.color);
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <StatCard label="In this month" variant="income" amount={totalIncome} format={(n) => `${approx}${mc(n)}`} onPress={() => go('reports')} />
+        <StatCard label="Out this month" variant="expense" amount={totalExpenses} format={(n) => `${approx}${mc(n)}`} subtitle={totalIncome > 0 ? `${net >= 0 ? `${mc(net)} kept` : `${mc(-net)} more than in`}` : undefined} onPress={() => go('reports')} />
+      </View>
+
+      <InsightsCard insights={generateInsights(data)} />
+
+      {budgets.length ? (
+        <Card title="Budgets" action={<LinkButton onPress={() => go('budget')} label="Open budgets">See all</LinkButton>}>
+          <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2, marginBottom: 12 }}>{`${mc(budgetSpent)} of ${mc(totalBudget)} used`}</Text>
+          <View style={{ gap: 14 }}>
+            {[...budgets].sort((a, b) => b.total / b.budget - a.total / a.budget).slice(0, 4).map((k) => {
+              const pct = Math.round((k.total / k.budget) * 100);
+              const over = k.total > k.budget;
               return (
-                <View key={cat.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 9999, backgroundColor: hsl(cat.color) }} />
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <Text style={{ fontSize: 12, color: c('fg') }}>{cat.name}</Text>
-                      <Text style={[num(600), { fontSize: 11, color: over ? c('expense') : c('fgMuted') }]}>{Math.round(pct)}%</Text>
-                    </View>
-                    <ProgressBar value={pct} color={barColor} height={5} />
+                <View key={k.id} accessible accessibilityLabel={`${k.name}, ${pct}% of the limit used`} style={{ gap: 6 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
+                    <Text style={{ flex: 1, fontSize: 15, fontFamily: ff.med, color: c('fg') }}>{k.name}</Text>
+                    <Text style={[numText(' left'), { fontSize: 13, color: over ? c('expense') : c('fgMuted') }]}>{over ? `${mc(k.total - k.budget)} over` : `${mc(k.budget - k.total)} left`}</Text>
                   </View>
+                  <ProgressBar value={pct} color={over ? c('expense') : pct > 80 ? c('warning') : hsl(k.color)} />
                 </View>
               );
             })}
@@ -332,30 +249,34 @@ export default function DashboardScreen({ onOpenTxn, onGoTab, onAdd }) {
         </Card>
       ) : null}
 
-      {/* Recent */}
-      <Card title="Recent" padded={false} action={<Pressable hitSlop={8} onPress={() => go('log')}><Text style={{ fontSize: 12, color: c('primary'), fontFamily: ff.med }}>See all</Text></Pressable>}>
-        {txns.length > 0 ? (
-          <View style={{ borderTopWidth: 1, borderTopColor: c('border', 0.5), marginTop: 4 }}>
-            {txns.map((t, i) => (
-              <Reveal key={t.id} delay={i * 40}>
-                <ListRow
-                  icon={t.icon}
-                  iconColor={t.type === 'income' ? c('income') : c('expense')}
-                  title={t.label}
-                  subtitle={`${shortDate(t.date)} · ${t.cat}`}
-                  right={`${t.type === 'income' ? '+' : '-'}${moneyCompact(t.amount, t.currency || cur)}`}
-                  accent={t.type}
-                  onPress={() => onOpenTxn && onOpenTxn(t)}
-                  last={i === txns.length - 1}
-                />
-              </Reveal>
-            ))}
+      {spentIn.length ? (
+        <Card title="Where it went" action={<LinkButton onPress={() => go('reports')} label="Open reports">Reports</LinkButton>}>
+          <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', paddingTop: 8 }}>
+            <Donut segments={spentIn.map((k) => ({ color: k.color, share: k.total / totalSpent }))} size={104} />
+            <View style={{ flex: 1, gap: 8 }}>
+              {spentIn.slice(0, 4).map((k) => (
+                <View key={k.id} accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: hsl(k.color) }} />
+                  <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.reg, color: c('fg') }} numberOfLines={1}>{k.name}</Text>
+                  <Text style={[num(600), { fontSize: 13, color: c('fg') }]}>{mc(k.total)}</Text>
+                </View>
+              ))}
+              {spentIn.length > 4 ? <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`and ${spentIn.length - 4} more`}</Text> : null}
+            </View>
           </View>
-        ) : (
-          <Text style={{ fontSize: 13, color: c('fgMuted'), paddingVertical: 16, textAlign: 'center' }}>
-            No transactions yet this month. Tap + to add one.
-          </Text>
+        </Card>
+      ) : null}
+
+      <Card title="Latest" padded={false} action={txns.length ? <LinkButton onPress={() => go('log')} label="See all activity">See all</LinkButton> : null}>
+        {txns.length ? txns.map((t, i) => (
+          <TxnRow key={t.id} txn={t} currency={cur} showDate last={i === txns.length - 1} onPress={() => onOpenTxn && onOpenTxn(t)} />
+        )) : (
+          <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), padding: 16, paddingTop: 6 }}>{everLogged ? 'Nothing in the last two months. Tap + to add something.' : 'Nothing yet. Tap + when you spend something.'}</Text>
         )}
+      </Card>
+
+      <Card padded={false}>
+        <ListRow icon="messageCircle" iconColor={c('primary')} title="Ask the money coach" subtitle="Can I afford it? Where did it go?" onPress={() => go('coach')} last />
       </Card>
     </Reveal>
   );

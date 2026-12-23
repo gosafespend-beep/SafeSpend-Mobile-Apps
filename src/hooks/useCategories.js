@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { queryAll } from '../lib/query';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { normalizeIcon } from '../lib/icons';
@@ -25,31 +26,24 @@ export function useCategories() {
     if (!user) return;
     setLoading(true); setError(null);
     const start = monthStart();
-    const [exCatRes, inCatRes, expRes, incRes] = await Promise.all([
-      supabase.from('categories').select('id, name, icon, color, is_need').eq('user_id', user.id).order('name'),
-      supabase.from('income_categories').select('id, name, icon, color').eq('user_id', user.id).order('name'),
-      supabase.from('expenses').select('category').eq('user_id', user.id).gte('date', start),
-      supabase.from('incomes').select('source').eq('user_id', user.id).gte('date', start),
-    ]);
-
-    const expCount = {};
-    (expRes.data || []).forEach((e) => { const k = e.category || 'Uncategorized'; expCount[k] = (expCount[k] || 0) + 1; });
-    const incCount = {};
-    (incRes.data || []).forEach((i) => { const k = i.source || 'Income'; incCount[k] = (incCount[k] || 0) + 1; });
-
-    const mapWith = (rows, counts) =>
-      (rows || []).map((cat) => ({
-        id: cat.id, name: cat.name, icon: normalizeIcon(cat.icon), color: cat.color || '168 76% 42%',
-        isNeed: !!cat.is_need, count: counts[cat.name] || 0,
-      }));
-
-    // A failed query used to fall through to mapWith(null) => [], i.e. an empty
-    // category list indistinguishable from "this user has no categories". That
-    // is what made BudgetSheet insist every category was already budgeted.
-    const failure = exCatRes.error || inCatRes.error;
-    if (failure) setError(failure);
-    else setData({ expense: mapWith(exCatRes.data, expCount), income: mapWith(inCatRes.data, incCount) });
-    setLoading(false);
+    try {
+      const [exCatRes, inCatRes, expRes, incRes] = await queryAll([
+        supabase.from('categories').select('id, name, icon, color, is_need').eq('user_id', user.id).order('name'),
+        supabase.from('income_categories').select('id, name, icon, color').eq('user_id', user.id).order('name'),
+        supabase.from('expenses').select('category').eq('user_id', user.id).gte('date', start),
+        supabase.from('incomes').select('source').eq('user_id', user.id).gte('date', start),
+      ]);
+      const expCount = {};
+      (expRes.data || []).forEach((e) => { const k = e.category || 'Uncategorized'; expCount[k] = (expCount[k] || 0) + 1; });
+      const incCount = {};
+      (incRes.data || []).forEach((i) => { const k = i.source || 'Income'; incCount[k] = (incCount[k] || 0) + 1; });
+      const mapWith = (rows, counts) =>
+        (rows || []).map((cat) => ({
+          id: cat.id, name: cat.name, icon: normalizeIcon(cat.icon, 'tag'), color: cat.color || '168 76% 42%',
+          isNeed: !!cat.is_need, count: (counts[cat.name] || 0) + (counts[cat.id] || 0),
+        }));
+      setData({ expense: mapWith(exCatRes.data, expCount), income: mapWith(inCatRes.data, incCount) });
+    } catch (e) { setError(e); } finally { setLoading(false); }
   }, [user]);
 
   useEffect(() => { load(); }, [load, tick]);

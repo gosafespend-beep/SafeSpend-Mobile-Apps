@@ -48,7 +48,7 @@ export function AppLockProvider({ children }) {
 
   const authenticate = async () => {
     const res = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Unlock Safe Spend',
+      promptMessage: 'Unlock SafeSpend',
       fallbackLabel: 'Use device passcode',
     });
     return res.success;

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, Pressable, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, ActivityIndicator, Alert } from 'react-native';
 import { FormSheet } from '../components/FormSheet';
-import { Icon } from '../components';
+import { Icon, LinkButton } from '../components';
+import { authErrorText } from '../lib/authText';
 import { c, ff } from '../theme/tokens';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -29,75 +30,53 @@ export default function SocialAccountsSheet({ open, onClose, bottomInset = 0 }) 
     setBusy(true);
     const { error } = await linkGoogle();
     setBusy(false);
-    if (error) Alert.alert('Could not link Google', error.message);
+    if (error) Alert.alert('Google not added', authErrorText(error));
     else load();
   };
 
   const onUnlink = (identity) => {
     if (linkedCount <= 1) {
-      Alert.alert('Cannot unlink', 'You must keep at least one sign-in method.');
+      Alert.alert('This is your only way in', 'Add another way to sign in first.');
       return;
     }
-    Alert.alert('Unlink Google?', 'You will no longer be able to sign in with Google.', [
+    Alert.alert('Stop signing in with Google?', 'You can add it again later.', [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Unlink', style: 'destructive', onPress: async () => {
+        text: 'Remove', style: 'destructive', onPress: async () => {
           setBusy(true);
           const { error } = await unlinkIdentity(identity);
           setBusy(false);
-          if (error) Alert.alert('Could not unlink', error.message);
+          if (error) Alert.alert('Google not removed', authErrorText(error));
           else load();
         },
       },
     ]);
   };
 
-  return (
-    <FormSheet open={open} onClose={onClose} title="Connected accounts" onSave={onClose} saving={busy} saveLabel="Done" bottomInset={bottomInset}>
-      {identities == null ? (
-        <View style={{ padding: 24, alignItems: 'center' }}><ActivityIndicator color={c('primary')} /></View>
-      ) : (
-        <>
-          {hasEmail ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 }}>
-              <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: c('surfaceSecondary'), alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="shield" size={18} color={c('fg')} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 14, fontFamily: ff.med, color: c('fg') }}>Email & password</Text>
-                <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 1 }}>Connected</Text>
-              </View>
-              <Icon name="check" size={18} color={c('income')} />
-            </View>
-          ) : null}
+  const row = (key, icon, label, on, action) => (
+    <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 }}>
+      <Icon name={icon} size={20} color={c('fgMuted')} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }}>{label}</Text>
+        <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 1 }}>{on ? 'You can sign in this way' : 'Not set up'}</Text>
+      </View>
+      {action}
+    </View>
+  );
 
+  return (
+    <FormSheet free open={open} onClose={onClose} title="Ways to sign in" bottomInset={bottomInset}>
+      {identities == null ? <View style={{ padding: 24, alignItems: 'center' }}><ActivityIndicator color={c('primary')} /></View> : (
+        <View>
+          {hasEmail ? row('email', 'mail', 'Email and password', true) : null}
+          {linkedFor('apple') ? row('apple', 'userCircle', 'Apple', true) : null}
           {PROVIDERS.map((p) => {
             const linked = linkedFor(p.id);
-            return (
-              <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: 1, borderTopColor: c('border', 0.4) }}>
-                <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: c('surfaceSecondary'), alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name={p.icon} size={18} color={c('fg')} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 14, fontFamily: ff.med, color: c('fg') }}>{p.label}</Text>
-                  <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 1 }}>{linked ? 'Connected' : 'Not connected'}</Text>
-                </View>
-                {linked ? (
-                  <Pressable onPress={() => onUnlink(linked)} disabled={busy} hitSlop={8}>
-                    <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('expense') }}>Unlink</Text>
-                  </Pressable>
-                ) : (
-                  <Pressable onPress={onLink} disabled={busy} hitSlop={8}>
-                    <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('primary') }}>Connect</Text>
-                  </Pressable>
-                )}
-              </View>
-            );
+            return row(p.id, p.icon, p.label, !!linked, linked
+              ? <LinkButton tone={c('expense')} disabled={busy} label={`Remove ${p.label}`} onPress={() => onUnlink(linked)}>Remove</LinkButton>
+              : <LinkButton disabled={busy} label={`Add ${p.label}`} onPress={onLink}>Add</LinkButton>);
           })}
-          <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 4, lineHeight: 16 }}>
-            Link Google to sign in faster. You must always keep at least one sign-in method.
-          </Text>
-        </>
+        </View>
       )}
     </FormSheet>
   );
