@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { queryAll } from '../lib/query';
+import { billAppliesTo, dueDayIn } from '../lib/billSchedule';
 import { toLocalISODate } from '../lib/date';
 import { useAuth } from './AuthContext';
 import { useRefresh } from './RefreshContext';
@@ -34,8 +36,8 @@ export function AttentionProvider({ children }) {
     const monthEnd = toLocalISODate(new Date(year, month + 1, 1));
 
     try {
-      const [billsRes, statusRes, goalsRes, budgetsRes, catsRes, expRes, acctRes] = await Promise.all([
-        supabase.from('bills').select('id, name, due_day, is_active').eq('user_id', user.id).eq('is_active', true),
+      const [billsRes, statusRes, goalsRes, budgetsRes, catsRes, expRes, acctRes] = await queryAll([
+        supabase.from('bills').select('id, name, due_day, is_active, created_at').eq('user_id', user.id).eq('is_active', true),
         supabase.from('bill_statuses').select('bill_id, is_paid').eq('user_id', user.id).eq('month', month).eq('year', year),
         supabase.from('savings_goals').select('name, target_amount, current_amount, deadline') /* currency-safe: same-row ratio only */.eq('user_id', user.id),
         supabase.from('budgets').select('category_id, monthly_limit, currency').eq('user_id', user.id),
@@ -77,8 +79,9 @@ export function AttentionProvider({ children }) {
        */
       setItems(buildAttention({
         today: now,
-        bills: (billsRes.data || []).map((b) => ({
-          id: b.id, name: b.name, dueDay: b.due_day, isPaid: paidIds.has(b.id),
+        // Only bills with an instalment this month, on the day it really falls.
+        bills: (billsRes.data || []).filter((b) => billAppliesTo(b, year, month)).map((b) => ({
+          id: b.id, name: b.name, dueDay: dueDayIn(b, year, month), isPaid: paidIds.has(b.id),
         })),
         budgets: Object.keys(budgetByName).map((name) => ({
           category: name, limit: budgetByName[name], spent: spentByName[name] || 0,
@@ -92,7 +95,7 @@ export function AttentionProvider({ children }) {
         emailVerified: isEmailVerified,
       }));
     } catch {
-      // Attention is best-effort — never block the app on it.
+      // Best-effort: keep the last list rather than claiming nothing needs doing.
     }
   }, [user, isEmailVerified, settings.currency, convert]);
 

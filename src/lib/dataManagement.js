@@ -7,6 +7,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as XLSX from 'xlsx';
 import { supabase } from './supabase';
 import { toLocalISODate } from './date';
+import { parseAmount } from './amount';
+import { queryAll, mustSucceed, allRows } from './query';
 import { fetchRates, convert as convertFx, toUsd } from './fx';
 import { csvCell } from './format';
 import { loadRules, applyRules } from './merchantRules';
@@ -37,7 +39,9 @@ const TABLES = [
 ];
 
 async function fetchTable(name, userId) {
-  const { data } = await supabase.from(name).select('*').eq('user_id', userId);
+  // A backup that silently missed a table is worse than no backup.
+  const { data, error } = await allRows(() => supabase.from(name).select('*').eq('user_id', userId));
+  if (error) throw new Error(`Could not read your ${name.replace(/_/g, ' ')}. Nothing was exported.`);
   return data || [];
 }
 
@@ -74,7 +78,7 @@ export async function exportTransactionsCSV(userId) {
 export async function deleteAllData(userId) {
   // Delete children before parents to satisfy foreign keys.
   for (const t of [...TABLES].reverse()) {
-    await supabase.from(t).delete().eq('user_id', userId);
+    await mustSucceed(supabase.from(t).delete().eq('user_id', userId));
   }
 }
 
@@ -99,20 +103,31 @@ export async function pickAndValidateBackup() {
 }
 
 /**
- * Import a validated backup. mode 'replace' wipes existing data first;
- * mode 'merge' upserts on top of it. Rows are re-owned by the current user.
+ * Import a validated backup.
+ *
+ * 'merge' (the default) adds and updates, and never deletes. 'replace' also
+ * removes what is not in the backup, but only AFTER every backup row has been
+ * written: it used to delete first, so a dropped connection part-way left the
+ * person with neither copy. Throws on the first failure, naming the table.
  */
-export async function importBackup(userId, data, mode = 'replace') {
-  if (mode === 'replace') await deleteAllData(userId);
-  const results = {};
+export async function importBackup(userId, data, mode = 'merge') {
   for (const t of TABLES) {
     const rows = Array.isArray(data[t]) ? data[t] : [];
-    if (!rows.length) continue;
-    const owned = rows.map((r) => ({ ...r, user_id: userId }));
-    const { error } = await supabase.from(t).upsert(owned, { onConflict: 'id' });
-    results[t] = error ? error.message : 'ok';
+    for (let i = 0; i < rows.length; i += 500) {
+      const owned = rows.slice(i, i + 500).map((r) => ({ ...r, user_id: userId }));
+      const { error } = await supabase.from(t).upsert(owned, { onConflict: 'id' });
+      if (error) throw new Error(`Stopped at ${t.replace(/_/g, ' ')}: ${error.message}. Your existing data was not deleted.`);
+    }
   }
-  return results;
+  if (mode !== 'replace') return;
+  for (const t of [...TABLES].reverse()) {
+    const keep = new Set((Array.isArray(data[t]) ? data[t] : []).map((r) => r.id));
+    const current = await fetchTable(t, userId);
+    const extra = current.map((r) => r.id).filter((id) => !keep.has(id));
+    for (let i = 0; i < extra.length; i += 200) {
+      await mustSucceed(supabase.from(t).delete().in('id', extra.slice(i, i + 200)));
+    }
+  }
 }
 
 // Split one CSV line, honoring double-quoted fields that may contain commas.
@@ -137,70 +152,6 @@ function parseCsvLine(line) {
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
 const findCol = (headers, names) => headers.findIndex((h) => names.includes(norm(h)));
 
-// Parse a common-format transactions CSV into normalized rows. Recognizes the
-// SafeSpend export (Date,Type,Amount,Category,Note) and typical bank columns.
-function parseTransactionsCsv(text) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length);
-  if (lines.length < 2) throw new Error('The CSV has no data rows.');
-  const headers = parseCsvLine(lines[0]);
-  const iDate = findCol(headers, ['date', 'transactiondate', 'posteddate']);
-  const iAmount = findCol(headers, ['amount', 'value']);
-  const iType = findCol(headers, ['type', 'transactiontype']);
-  const iCat = findCol(headers, ['category', 'source']);
-  const iNote = findCol(headers, ['note', 'description', 'memo', 'details', 'narration']);
-  const iDebit = findCol(headers, ['debit', 'withdrawal', 'moneyout']);
-  const iCredit = findCol(headers, ['credit', 'deposit', 'moneyin']);
-  if (iDate < 0 || (iAmount < 0 && iDebit < 0 && iCredit < 0)) {
-    throw new Error('Could not find Date and Amount columns in this CSV.');
-  }
-
-  const toISO = (v) => {
-    const s = String(v).trim();
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-    const d = new Date(s);
-    return isNaN(d) ? null : d.toISOString().slice(0, 10);
-  };
-  const numOf = (v) => Math.abs(parseFloat(String(v).replace(/[^0-9.-]/g, ''))) || 0;
-
-  const rows = [];
-  for (let li = 1; li < lines.length; li++) {
-    const cols = parseCsvLine(lines[li]);
-    const date = toISO(cols[iDate]);
-    if (!date) continue;
-    let amount = 0;
-    let type = 'expense';
-    if (iAmount >= 0) {
-      const raw = parseFloat(String(cols[iAmount]).replace(/[^0-9.-]/g, '')) || 0;
-      amount = Math.abs(raw);
-      const t = iType >= 0 ? norm(cols[iType]) : '';
-      if (t.includes('income') || t.includes('credit') || t.includes('deposit')) type = 'income';
-      else if (t.includes('expense') || t.includes('debit')) type = 'expense';
-      else type = raw >= 0 ? 'income' : 'expense';
-    } else {
-      const debit = iDebit >= 0 ? numOf(cols[iDebit]) : 0;
-      const credit = iCredit >= 0 ? numOf(cols[iCredit]) : 0;
-      if (credit > 0) { type = 'income'; amount = credit; }
-      else { type = 'expense'; amount = debit; }
-    }
-    if (amount <= 0) continue;
-    const category = iCat >= 0 ? cols[iCat] : '';
-    const note = iNote >= 0 ? cols[iNote] : '';
-    rows.push({ date, type, amount, category: category || (type === 'income' ? 'Income' : 'Uncategorized'), note });
-  }
-  if (rows.length === 0) throw new Error('No valid transactions found in the CSV.');
-  return rows;
-}
-
-/** Open the file picker, read a transactions CSV and return parsed rows + a preview. */
-export async function pickAndValidateCSV() {
-  const res = await DocumentPicker.getDocumentAsync({ type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', '*/*'], copyToCacheDirectory: true });
-  if (res.canceled || !res.assets?.length) return null;
-  const text = await FileSystem.readAsStringAsync(res.assets[0].uri, { encoding: FileSystem.EncodingType.UTF8 });
-  const rows = parseTransactionsCsv(text);
-  const income = rows.filter((r) => r.type === 'income').length;
-  return { rows, total: rows.length, income, expense: rows.length - income };
-}
-
 // Signature used to detect an already-imported transaction: same account, same
 // day, same rounded amount, same type. Note is intentionally excluded
 // (statements and the account's own ledger often word the same charge
@@ -222,9 +173,9 @@ export async function importCSVTransactions(userId, rows, accountId = null, toUs
   const dates = rows.map((r) => r.date).filter(Boolean).sort();
   let existing = new Set();
   if (dates.length) {
-    const [{ data: ex }, { data: inc }] = await Promise.all([
-      supabase.from('expenses').select('amount, date, account_id').eq('user_id', userId).gte('date', dates[0]).lte('date', dates[dates.length - 1]),
-      supabase.from('incomes').select('amount, date, account_id').eq('user_id', userId).gte('date', dates[0]).lte('date', dates[dates.length - 1]),
+    const [{ data: ex }, { data: inc }] = await queryAll([
+      allRows(() => supabase.from('expenses').select('id, amount, date, account_id').eq('user_id', userId).gte('date', dates[0]).lte('date', dates[dates.length - 1])),
+      allRows(() => supabase.from('incomes').select('id, amount, date, account_id').eq('user_id', userId).gte('date', dates[0]).lte('date', dates[dates.length - 1])),
     ]);
     (ex || []).forEach((e) => existing.add(txnSig(e.account_id, 'expense', e.date, e.amount)));
     (inc || []).forEach((i) => existing.add(txnSig(i.account_id, 'income', i.date, i.amount)));
@@ -253,7 +204,7 @@ export async function importCSVTransactions(userId, rows, accountId = null, toUs
  */
 export async function duplicateLastTransaction(userId) {
   const today = toLocalISODate();
-  const [expRes, incRes] = await Promise.all([
+  const [expRes, incRes] = await queryAll([
     supabase.from('expenses').select('amount, category, account_id, note, date, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(1),
     supabase.from('incomes').select('amount, source, category, account_id, note, date, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(1),
   ]);
@@ -296,9 +247,9 @@ const toISODate = (v) => {
   const s = String(v ?? '').trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   const d = new Date(s);
-  return isNaN(d) ? null : d.toISOString().slice(0, 10);
+  return isNaN(d) ? null : toLocalISODate(d);
 };
-const absNum = (v) => Math.abs(parseFloat(String(v ?? '').replace(/[^0-9.-]/g, ''))) || 0;
+const absNum = (v) => parseAmount(v);
 
 /** Auto-detect the column index for each transaction field from header names. */
 export function autoMapColumns(headers) {
@@ -373,11 +324,10 @@ export async function parseStatement({ fileBase64, mimeType = 'application/pdf',
     body: { fileBase64, mimeType, categories, currency, country },
   });
   if (error) {
-    const msg = error.context ? await error.context.text?.().catch(() => null) : null;
-    // The wizard is deployed ahead of the edge function; give a clear "not live yet" hint.
-    throw new Error(msg || error.message || 'Statement import is being switched on — try again shortly.');
+    if (error.name === 'FunctionsFetchError') throw error; // offline: say that instead
+    throw new Error('Reading files isn’t working just now. This is on our side. Please try again later.');
   }
-  if (data?.error) throw new Error(data.error);
+  if (data?.error) throw new Error('We couldn’t read this one. Try a clearer photo, or a CSV or Excel file from your bank.');
   // The edge function returns AI-shaped rows {date, description, amount, type,
   // categoryName}; normalize to the canonical {date, amount, type, category, note}
   // the import preview and importCSVTransactions expect — otherwise category and
@@ -467,7 +417,7 @@ export function rowsToTransactions(rows, mapping) {
     if (!date) continue;
     let amount = 0; let type = 'expense';
     if (mapping.amount >= 0 && String(cols[mapping.amount] ?? '').trim()) {
-      const rawNum = parseFloat(String(cols[mapping.amount]).replace(/[^0-9.-]/g, '')) || 0;
+      const rawNum = parseAmount(cols[mapping.amount], { allowNegative: true });
       amount = Math.abs(rawNum);
       const t = mapping.type >= 0 ? norm(cols[mapping.type]) : '';
       if (t.includes('income') || t.includes('credit') || t.includes('deposit')) type = 'income';

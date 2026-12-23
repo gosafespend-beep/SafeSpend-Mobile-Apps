@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { queryAll, allRows } from '../lib/query';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
-import { normalizeIcon } from '../lib/icons';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { categoryLook } from '../lib/categoryLook';
+import { categoryNamer } from '../lib/txnRows';
 
 /**
  * Annual budget grid for a given year: each budgeted category's monthly limit and
@@ -28,19 +28,18 @@ export function useAnnualBudget(year) {
     try {
       const start = `${year}-01-01`;
       const end = `${year + 1}-01-01`;
-      const [catRes, budRes, expRes, incRes, acctRes] = await Promise.all([
+      const [catRes, budRes, expRes, incRes, acctRes] = await queryAll([
         supabase.from('categories').select('id, name, icon, color').eq('user_id', user.id),
         supabase.from('budgets').select('category_id, monthly_limit, currency').eq('user_id', user.id),
-        supabase.from('expenses').select('amount, category, date, account_id').eq('user_id', user.id).gte('date', start).lt('date', end),
-        supabase.from('incomes').select('amount, date, account_id').eq('user_id', user.id).gte('date', start).lt('date', end),
+        allRows(() => supabase.from('expenses').select('id, amount, category, date, account_id').eq('user_id', user.id).gte('date', start).lt('date', end)),
+        allRows(() => supabase.from('incomes').select('id, amount, date, account_id').eq('user_id', user.id).gte('date', start).lt('date', end)),
         supabase.from('accounts').select('id, currency').eq('user_id', user.id),
       ]);
 
       const categories = catRes.data || [];
       const catById = {};
-      const nameById = {};
-      categories.forEach((cat) => { catById[cat.id] = cat; nameById[cat.id] = cat.name; });
-      const resolveName = (v) => (UUID_RE.test(v || '') && nameById[v] ? nameById[v] : v);
+      categories.forEach((cat) => { catById[cat.id] = cat; });
+      const resolveName = categoryNamer(categories);
 
       // Convert each transaction from its account's currency into the display
       // currency, matching every other aggregate view (Dashboard/Reports/Budget).
@@ -49,16 +48,14 @@ export function useAnnualBudget(year) {
       (acctRes.data || []).forEach((a) => { acctCur[a.id] = a.currency; });
       const cvt = (amount, accId) => convert(Number(amount || 0), acctCur[accId] || displayCur, displayCur);
 
-      const limitByCatId = {};
       const rowCvt = (amount, cur) => convert(Number(amount || 0), cur || displayCur, displayCur);
-      (budRes.data || []).forEach((b) => { limitByCatId[b.category_id] = rowCvt(b.monthly_limit, b.currency); });
 
       // actual[categoryName][monthIdx] = total spent
       const actualByName = {};
       const expByMonth = new Array(12).fill(0);
       (expRes.data || []).forEach((e) => {
         const mIdx = new Date(e.date + 'T00:00:00').getMonth();
-        const name = resolveName(e.category) || 'Uncategorized';
+        const name = resolveName(e.category);
         if (!actualByName[name]) actualByName[name] = new Array(12).fill(0);
         const amt = cvt(e.amount, e.account_id);
         actualByName[name][mIdx] += amt;
@@ -82,8 +79,7 @@ export function useAnnualBudget(year) {
           return {
             id: b.category_id,
             name: cat.name,
-            icon: normalizeIcon(cat.icon),
-            color: cat.color || '168 76% 42%',
+            ...categoryLook(cat.name, categories),
             limit,
             yearLimit: limit * 12,
             months,

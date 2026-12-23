@@ -1,187 +1,193 @@
-import React, { useRef, useEffect } from 'react';
-import { View, Text, Dimensions, Pressable, Animated } from 'react-native';
-import Svg, { Rect, Path, Circle, Line as SvgLine } from 'react-native-svg';
+import React, { useRef, useEffect, useState } from 'react';
+import { View, Text, Pressable, Animated, useWindowDimensions } from 'react-native';
+import Svg, { Path, Circle, Line as SvgLine } from 'react-native-svg';
 import { c, ff, num, motion } from '../theme/tokens';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { useAnimatedProgress } from './motion';
 
-const AnimatedRect = Animated.createAnimatedComponent(Rect);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
+const TIP_W = 124;
 
-const screenW = Dimensions.get('window').width;
-const CHART_W = screenW - 28 - 32; // screen − screen padding − card padding
+/** Width inside a card: the screen less its padding and the card's. Read on
+ *  every render, so turning a tablet or a folding phone redraws the chart. */
+const useChartWidth = () => Math.max(200, useWindowDimensions().width - 28 - 32);
 
 function niceMax(v) {
   if (v <= 0) return 1;
-  const pow = Math.pow(10, Math.floor(Math.log10(v)));
+  const pow = 10 ** Math.floor(Math.log10(v));
   const n = v / pow;
-  const step = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
-  return step * pow;
+  return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => n <= s) * pow;
 }
 
-// Shared 0→1 "reveal" driver, snapping when reduce-motion is on. Re-runs when
-// `dep` changes so charts re-animate on new data. SVG props can't use the native
-// driver, so these are JS-driven (fine for short one-shot reveals).
-function useChartReveal(dep, duration = motion.duration.slow) {
+// 0→1 once per `dep`; already 1 when the phone asks for less motion. SVG props
+// can't use the native driver.
+function useChartReveal(dep) {
   const reduced = useReducedMotion();
   const anim = useRef(new Animated.Value(reduced ? 1 : 0)).current;
   useEffect(() => {
     if (reduced) { anim.setValue(1); return undefined; }
     anim.setValue(0);
-    const a = Animated.timing(anim, { toValue: 1, duration, easing: motion.easing.decelerate, useNativeDriver: false });
+    const a = Animated.timing(anim, { toValue: 1, duration: motion.duration.slow, easing: motion.easing.decelerate, useNativeDriver: false });
     a.start();
     return () => a.stop && a.stop();
   }, [dep, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
   return anim;
 }
 
-/** Grouped vertical bars: data = [{ label, income, expense }]. Bars grow up. */
-export function GroupedBars({ data = [], height = 160 }) {
-  const max = niceMax(Math.max(1, ...data.flatMap((d) => [d.income || 0, d.expense || 0])));
-  const w = CHART_W;
-  const groupW = w / Math.max(1, data.length);
-  const barW = Math.min(14, groupW / 3);
-  const grow = useChartReveal(data.length + ':' + max);
+/** What each colour stands for. Required whenever a chart has two of them. */
+export function Legend({ items }) {
   return (
-    <View>
-      <Svg width={w} height={height}>
-        {[0.25, 0.5, 0.75, 1].map((g) => (
-          <SvgLine key={g} x1={0} y1={height - g * height} x2={w} y2={height - g * height} stroke={c('border')} strokeWidth={0.5} opacity={0.5} />
-        ))}
-        {data.map((d, i) => {
-          const cx = i * groupW + groupW / 2;
-          const ih = ((d.income || 0) / max) * (height - 4);
-          const eh = ((d.expense || 0) / max) * (height - 4);
-          const iy = grow.interpolate({ inputRange: [0, 1], outputRange: [height, height - ih] });
-          const ihA = grow.interpolate({ inputRange: [0, 1], outputRange: [0, ih] });
-          const ey = grow.interpolate({ inputRange: [0, 1], outputRange: [height, height - eh] });
-          const ehA = grow.interpolate({ inputRange: [0, 1], outputRange: [0, eh] });
-          return (
-            <React.Fragment key={i}>
-              <AnimatedRect x={cx - barW - 1} y={iy} width={barW} height={ihA} rx={3} fill={c('income')} />
-              <AnimatedRect x={cx + 1} y={ey} width={barW} height={ehA} rx={3} fill={c('expense')} />
-            </React.Fragment>
-          );
-        })}
-      </Svg>
-      <View style={{ flexDirection: 'row' }}>
-        {data.map((d, i) => (
-          <Text key={i} style={{ width: groupW, textAlign: 'center', fontSize: 9, color: c('fgMuted'), marginTop: 4 }}>{d.label}</Text>
-        ))}
-      </View>
-    </View>
-  );
-}
-
-/** Single-series line chart: data = [{ label, value }]. The line draws on, and
- *  tapping the chart pins the nearest point with a value tooltip + guide line. */
-export function LineChart({ data = [], height = 150, color = c('primary'), format }) {
-  const w = CHART_W;
-  const [active, setActive] = React.useState(null); // index of the inspected point
-  const vals = data.map((d) => d.value || 0);
-  const min = Math.min(0, ...vals);
-  const max = niceMax(Math.max(1, ...vals));
-  const span = max - min || 1;
-  const stepX = data.length > 1 ? w / (data.length - 1) : w;
-  const pts = data.map((d, i) => ({ x: i * stepX, y: height - 8 - ((d.value - min) / span) * (height - 16), v: d.value || 0, label: d.label }));
-  const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const last = pts[pts.length - 1];
-  // Approximate path length so strokeDashoffset can sweep the line into view.
-  let pathLen = 0;
-  for (let i = 1; i < pts.length; i++) pathLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-  pathLen = Math.max(1, pathLen);
-  const reveal = useChartReveal(line);
-  const dashOffset = reveal.interpolate({ inputRange: [0, 1], outputRange: [pathLen, 0] });
-
-  const fmt = format || ((v) => String(Math.round(v)));
-  const pick = (e) => {
-    const lx = e.nativeEvent.locationX;
-    const i = Math.max(0, Math.min(pts.length - 1, Math.round(lx / stepX)));
-    setActive((cur) => (cur === i ? null : i));
-  };
-  const ap = active != null ? pts[active] : null;
-  const tipW = 96;
-  const tipLeft = ap ? Math.max(0, Math.min(w - tipW, ap.x - tipW / 2)) : 0;
-
-  return (
-    <View>
-      {format ? (
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 4 }}>
-          <Text style={{ fontSize: 10, color: c('fgMuted') }}>{`Peak ${format(max)}`}</Text>
-          {last ? <Text style={[num(600), { fontSize: 12, color }]}>{`Now ${format(last.v)}`}</Text> : null}
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 10 }}>
+      {items.map((x) => (
+        <View key={x.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: x.color }} />
+          <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{x.label}</Text>
         </View>
-      ) : null}
-      <Pressable onPress={pick} accessibilityLabel="Chart — tap a point to inspect its value">
-        <Svg width={w} height={height}>
-          {[0.5, 1].map((g) => (
-            <SvgLine key={g} x1={0} y1={height - g * (height - 16) - 8} x2={w} y2={height - g * (height - 16) - 8} stroke={c('border')} strokeWidth={0.5} opacity={0.4} />
-          ))}
-          <Path d={`${line} L${w},${height} L0,${height} Z`} fill={color} opacity={0.12} />
-          <AnimatedPath d={line} stroke={color} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={pathLen} strokeDashoffset={dashOffset} />
-          {ap ? <SvgLine x1={ap.x} y1={0} x2={ap.x} y2={height} stroke={color} strokeWidth={1} opacity={0.35} strokeDasharray="3 3" /> : null}
-          {pts.map((p, i) => <Circle key={i} cx={p.x} cy={p.y} r={2.5} fill={color} />)}
-          {format && last ? <Circle cx={last.x} cy={last.y} r={4} fill={color} stroke={c('surface')} strokeWidth={1.5} /> : null}
-          {ap ? <Circle cx={ap.x} cy={ap.y} r={5} fill={color} stroke={c('surface')} strokeWidth={2} /> : null}
-        </Svg>
-        {ap ? (
-          <View style={{ position: 'absolute', top: Math.max(0, ap.y - 44), left: tipLeft, width: tipW, alignItems: 'center', backgroundColor: c('surfaceElevated'), borderWidth: 1, borderColor: c('border'), borderRadius: 8, paddingVertical: 4, paddingHorizontal: 6 }}>
-            <Text style={[num(700), { fontSize: 12, color: c('fg') }]} numberOfLines={1}>{fmt(ap.v)}</Text>
-            <Text style={{ fontSize: 9, color: c('fgMuted') }}>{ap.label}</Text>
-          </View>
-        ) : null}
-      </Pressable>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        {data.map((d, i) => (
-          <Text key={i} style={{ fontSize: 9, color: active === i ? color : c('fgMuted'), fontFamily: active === i ? ff.semi : ff.reg, marginTop: 4 }}>{d.label}</Text>
-        ))}
-      </View>
+      ))}
     </View>
   );
 }
 
-/** Faint, non-interactive preview shown where a real chart has no data yet — a
- *  premium "here's what will appear" ghost instead of a flat grey line of text. */
-export function ChartGhost({ height = 120, message = 'Not enough data yet.' }) {
-  const w = CHART_W;
-  const ghost = 'M0,90 C40,80 70,86 110,64 C150,42 180,58 220,40 C260,24 290,34 330,20';
+/** Names under the plot. Twelve months do not fit, so every other one goes. */
+function AxisLabels({ labels, active, spread }) {
+  const step = labels.length > 7 ? 2 : 1;
   return (
-    <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 8 }}>
-      <Svg width={w} height={height} viewBox="0 0 330 110" preserveAspectRatio="none" style={{ opacity: 0.28 }}>
-        <Path d={`${ghost} L330,110 L0,110 Z`} fill={c('fgMuted')} opacity={0.15} />
-        <Path d={ghost} stroke={c('fgMuted')} strokeWidth={2} fill="none" strokeLinecap="round" strokeDasharray="5 6" />
-      </Svg>
-      <Text style={{ position: 'absolute', fontSize: 12, color: c('fgMuted'), textAlign: 'center', paddingHorizontal: 20 }}>{message}</Text>
+    <View style={{ flexDirection: 'row', justifyContent: spread ? 'space-between' : 'flex-start', marginTop: 6 }}>
+      {labels.map((l, i) => (
+        <Text key={i} numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ width: spread ? undefined : `${100 / labels.length}%`, textAlign: 'center', fontSize: 11, fontFamily: active === i ? ff.semi : ff.reg, color: active === i ? c('fg') : c('fgMuted') }}>
+          {active === i || (labels.length - 1 - i) % step === 0 ? l : ' '}
+        </Text>
+      ))}
     </View>
   );
 }
 
-/** One horizontal bar row — its own component so the fill can animate per-row. */
+function Tip({ x, width, title, rows }) {
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: Math.max(0, Math.min(width - TIP_W, x - TIP_W / 2)), width: TIP_W, backgroundColor: c('surfaceElevated'), borderWidth: 1, borderColor: c('border'), borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10 }}>
+      <Text maxFontSizeMultiplier={1.2} style={{ fontSize: 11, fontFamily: ff.reg, color: c('fgMuted') }}>{title}</Text>
+      {rows.map((r, i) => (
+        <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {rows.length > 1 ? <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: r.color }} /> : null}
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={[num(600), { flexShrink: 1, fontSize: 13, color: c('fg') }]}>{r.value}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const summary = (data, say) => data.map((d) => `${d.label} ${say(d)}`).join(', ');
+
+/** Two bars a month. data = [{ label, ...}], series = [{ key, label, color }] */
+export function GroupedBars({ data = [], series, height = 160, format }) {
+  const w = useChartWidth();
+  const [active, setActive] = useState(null);
+  const grow = useChartReveal(data.map((d) => series.map((s) => d[s.key]).join()).join());
+  const max = niceMax(Math.max(1, ...data.flatMap((d) => series.map((s) => d[s.key] || 0))));
+  const groupW = w / Math.max(1, data.length);
+  const barW = Math.min(14, Math.max(4, (groupW - 8) / series.length));
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel={summary(data, (d) => series.map((s) => `${s.label} ${format(d[s.key] || 0)}`).join(' and '))}>
+      <Legend items={series} />
+      <Text maxFontSizeMultiplier={1.2} style={{ fontSize: 11, fontFamily: ff.reg, color: c('fgMuted'), marginBottom: 2 }}>{format(max)}</Text>
+      <View style={{ height, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c('border'), flexDirection: 'row' }}>
+        {data.map((d, i) => (
+          <Pressable key={i} accessible={false} onPress={() => setActive(active === i ? null : i)} style={{ width: groupW, height: '100%', flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 2, backgroundColor: active === i ? c('surfaceSecondary') : 'transparent' }}>
+            {series.map((s) => {
+              const v = d[s.key] || 0;
+              return <Animated.View key={s.key} style={{ width: barW, height: grow.interpolate({ inputRange: [0, 1], outputRange: [0, v > 0 ? Math.max(2, (v / max) * (height - 4)) : 0] }), borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: s.color }} />;
+            })}
+          </Pressable>
+        ))}
+        {active != null && data[active] ? <Tip x={active * groupW + groupW / 2} width={w} title={data[active].label} rows={series.map((s) => ({ value: format(data[active][s.key] || 0), color: s.color }))} /> : null}
+      </View>
+      <AxisLabels labels={data.map((d) => d.label)} active={active} />
+    </View>
+  );
+}
+
+/** One line. data = [{ label, value }]. Tap or drag to read a point. */
+export function LineChart({ data = [], height = 150, color = c('primary'), format = (v) => String(Math.round(v)) }) {
+  const w = useChartWidth();
+  const [active, setActive] = useState(null);
+  const vals = data.map((d) => Number(d.value) || 0);
+  const top = Math.max(...vals, 0);
+  const low = Math.min(...vals, 0);
+  // Room for losses as well as gains; the zero line is drawn wherever it falls.
+  const max = top > 0 ? niceMax(top) : 0;
+  const min = low < 0 ? -niceMax(-low) : 0;
+  const pad = 8;
+  const y = (v) => pad + ((max - v) / ((max - min) || 1)) * (height - pad * 2);
+  const inset = 6;
+  const stepX = data.length > 1 ? (w - inset * 2) / (data.length - 1) : 0;
+  const pts = vals.map((v, i) => ({ x: inset + i * stepX, y: y(v), v }));
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  let len = 1;
+  for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  const reveal = useChartReveal(line);
+  const last = pts[pts.length - 1];
+  const at = active != null ? pts[active] : null;
+  const pick = (e) => setActive(Math.max(0, Math.min(pts.length - 1, stepX ? Math.round((e.nativeEvent.locationX - inset) / stepX) : 0)));
+  if (!last) return null;
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel={summary(data, (d) => format(Number(d.value) || 0))}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginBottom: 6 }}>
+        <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`Highest ${format(Math.max(...vals))}`}</Text>
+        <Text style={[num(600), { fontSize: 13, color: c('fg') }]}>{`${data[data.length - 1].label} ${format(last.v)}`}</Text>
+      </View>
+      <View onStartShouldSetResponder={() => true} onResponderGrant={pick} onResponderMove={pick} onResponderTerminationRequest={() => true}>
+        <Svg width={w} height={height} pointerEvents="none">
+          <SvgLine x1={0} y1={y(max)} x2={w} y2={y(max)} stroke={c('border')} strokeWidth={1} />
+          <SvgLine x1={0} y1={y(0)} x2={w} y2={y(0)} stroke={low < 0 ? c('fgMuted') : c('border')} strokeWidth={1} />
+          {pts.length > 1 ? <Path d={`${line} L${last.x},${y(0)} L${pts[0].x},${y(0)} Z`} fill={color} opacity={0.1} /> : null}
+          <AnimatedPath d={line} stroke={color} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={len} strokeDashoffset={reveal.interpolate({ inputRange: [0, 1], outputRange: [len, 0] })} />
+          {at ? <SvgLine x1={at.x} y1={0} x2={at.x} y2={height} stroke={c('fgMuted')} strokeWidth={1} /> : null}
+          <Circle cx={(at || last).x} cy={(at || last).y} r={5} fill={color} stroke={c('surface')} strokeWidth={2} />
+        </Svg>
+        {at ? <Tip x={at.x} width={w} title={data[active].label} rows={[{ value: format(at.v) }]} /> : null}
+      </View>
+      <AxisLabels spread labels={data.map((d) => d.label)} active={active} />
+    </View>
+  );
+}
+
+/** One whole in named parts. parts = [{ label, value, color }] */
+export function SplitBar({ parts, height = 14 }) {
+  const shown = parts.filter((p) => p.value > 0);
+  return (
+    <View style={{ flexDirection: 'row', height, gap: 2, borderRadius: 9999, overflow: 'hidden', backgroundColor: shown.length ? 'transparent' : c('surfaceSecondary') }}>
+      {shown.map((p) => <View key={p.label} style={{ flex: p.value, backgroundColor: p.color }} />)}
+    </View>
+  );
+}
+
+/** Said instead of drawing an empty chart. */
+export function ChartGhost({ message = 'Not enough to show yet.' }) {
+  return <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), paddingVertical: 10 }}>{message}</Text>;
+}
+
 function HBarRow({ d, max, format, onPress }) {
-  const pct = Math.max(2, (d.value / max) * 100);
-  const anim = useAnimatedProgress(pct);
+  const anim = useAnimatedProgress(d.value > 0 ? Math.max(2, (d.value / max) * 100) : 0);
   const width = anim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'], extrapolate: 'clamp' });
-  const Row = (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ fontSize: 12, color: c('fg') }} numberOfLines={1}>{d.label}</Text>
-        <Text style={[num(600), { fontSize: 12, color: c('fg') }]}>{format(d.value)}</Text>
+  const body = (
+    <>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
+        <Text style={{ flex: 1, fontSize: 15, fontFamily: ff.reg, color: c('fg') }} numberOfLines={1}>{d.label}</Text>
+        <Text style={[num(600), { fontSize: 15, color: c('fg') }]}>{format(d.value)}</Text>
       </View>
-      <View style={{ height: 7, borderRadius: 9999, backgroundColor: c('surfaceSecondary'), overflow: 'hidden' }}>
-        <Animated.View style={{ width, height: '100%', borderRadius: 9999, backgroundColor: d.color || c('primary') }} />
+      <View style={{ height: 8, borderRadius: 4, backgroundColor: c('surfaceSecondary'), overflow: 'hidden' }}>
+        <Animated.View style={{ width, height: '100%', borderTopRightRadius: 4, borderBottomRightRadius: 4, backgroundColor: d.color || c('primary') }} />
       </View>
-    </View>
+    </>
   );
+  const label = `${d.label}, ${format(d.value)}`;
   return onPress
-    ? <Pressable onPress={() => onPress(d)} style={({ pressed }) => pressed && { opacity: 0.6 }}>{Row}</Pressable>
-    : <View>{Row}</View>;
+    ? <Pressable onPress={() => onPress(d)} accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Shows what is in it" style={({ pressed }) => [{ gap: 6, minHeight: 44, justifyContent: 'center' }, pressed && { opacity: 0.6 }]}>{body}</Pressable>
+    : <View accessible accessibilityLabel={label} style={{ gap: 6 }}>{body}</View>;
 }
 
-/** Horizontal bars: data = [{ label, value, color }], with a formatter. Optional onPress(item). */
+/** Ranked bars. data = [{ label, value, color }]; onPress(item) is optional. */
 export function HBars({ data = [], format = (v) => String(v), onPress }) {
   const max = Math.max(1, ...data.map((d) => d.value || 0));
-  return (
-    <View style={{ gap: 10 }}>
-      {data.map((d, i) => <HBarRow key={i} d={d} max={max} format={format} onPress={onPress} />)}
-    </View>
-  );
+  return <View style={{ gap: 12 }}>{data.map((d, i) => <HBarRow key={`${d.label}-${i}`} d={d} max={max} format={format} onPress={onPress} />)}</View>;
 }

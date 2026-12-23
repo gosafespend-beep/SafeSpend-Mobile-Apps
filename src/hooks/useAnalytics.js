@@ -1,40 +1,53 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
-import { toLocalISODate } from '../lib/date';
+import { queryAll, allRows } from '../lib/query';
+import { toLocalISODate, parseLocalDate, monthName, weekStartsOn } from '../lib/date';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
 import { hsl, c } from '../theme/tokens';
+import { usePeriod } from '../contexts/PeriodContext';
 import { computeBalances } from '../lib/balances';
+import { countableDebts, netWorthHistory } from '../lib/netWorth';
+import { billAppliesTo, dueDayIn } from '../lib/billSchedule';
+import { monthsInRange } from '../lib/trends';
+import { categoryNamer } from '../lib/txnRows';
+import { categoryLook } from '../lib/categoryLook';
 
-const CHART_COLORS = ['168 76% 42%', '38 92% 50%', '45 93% 47%', '262 52% 56%', '200 70% 50%', '350 70% 55%', '158 64% 45%'];
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const iso = toLocalISODate;
-const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const monthKey = (d) => iso(d).slice(0, 7);
+/** How often a frequency comes round in an average month. */
+const PER_MONTH = { daily: 365 / 12, weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, yearly: 1 / 12 };
+const FORECAST_MONTHS = 6;
 
-// Resolve the analytics window from the range selector.
-function windowFor(range) {
-  const now = new Date();
-  const monthsBack = range === 'year' || range === 'all' ? 12 : 6;
-  let periodStart;
-  if (range === 'month') periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  else if (range === '6mo') periodStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
-  else if (range === 'year') periodStart = new Date(now.getFullYear(), 0, 1);
-  else periodStart = new Date(2000, 0, 1);
-  const periodEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const trendStart = new Date(now.getFullYear(), now.getMonth() - (monthsBack - 1), 1);
-  const fetchStart = periodStart < trendStart ? periodStart : trendStart;
-  return { now, monthsBack, periodStart, periodEnd, trendStart, fetchStart };
+/**
+ * Which months the trend charts draw. One month is shown with the five before
+ * it; a year from January to its end (or to now); all time as the last twelve.
+ */
+export function trendMonths({ mode, year, month }, now = new Date()) {
+  const out = [];
+  if (mode === 'year') {
+    const thisYear = year === now.getFullYear();
+    // A year with one or two months behind it is not a trend yet.
+    const last = thisYear ? Math.max(now.getMonth(), 0) : 11;
+    const first = Math.min(0, last - (FORECAST_MONTHS - 1));
+    for (let m = first; m <= last; m++) out.push(new Date(year, m, 1));
+    return out;
+  }
+  const end = mode === 'all' ? new Date(now.getFullYear(), now.getMonth(), 1) : new Date(year, month, 1);
+  for (let i = (mode === 'all' ? 12 : FORECAST_MONTHS) - 1; i >= 0; i--) out.push(new Date(end.getFullYear(), end.getMonth() - i, 1));
+  return out;
 }
 
 /**
- * One data source for the whole Analytics hub. Fetches the raw tables once for
- * the selected range and computes every series each category graph needs.
- * `range` = 'month' | '6mo' | 'year' | 'all'.
+ * Everything Reports shows, for the period chosen at the top (the same one as
+ * Activity and Budget). The health score and forecast always describe now, from
+ * the last six months, whatever period is on screen.
  */
-export function useAnalytics(range = '6mo') {
+export function useAnalytics() {
+  const { mode, year, month, start: periodStart, end: periodEnd } = usePeriod();
   const { user } = useAuth();
   const { tick } = useRefresh();
   const { settings } = useSettings();
@@ -47,24 +60,27 @@ export function useAnalytics(range = '6mo') {
     if (!user) return;
     setLoading(true); setError(null);
     try {
-      const { now, monthsBack, periodStart, periodEnd, trendStart, fetchStart } = windowFor(range);
+      const now = new Date();
+      const trend = trendMonths({ mode, year, month }, now);
+      const recentStart = iso(new Date(now.getFullYear(), now.getMonth() - FORECAST_MONTHS, 1));
+      const fetchStart = [periodStart, iso(trend[0]), recentStart].sort()[0];
       const uid = user.id;
       const [
         exRes, inRes, allExpRes, allIncRes, allXferRes, acctRes, budRes, catRes,
         debtRes, goalRes, contribRes, billRes, statusRes, recurRes, assetRes, liabRes,
-      ] = await Promise.all([
-        supabase.from('expenses').select('amount, date, category, note, account_id').eq('user_id', uid).gte('date', iso(fetchStart)),
-        supabase.from('incomes').select('amount, date, source, account_id').eq('user_id', uid).gte('date', iso(fetchStart)),
-        supabase.from('expenses').select('account_id, amount').eq('user_id', uid),
-        supabase.from('incomes').select('account_id, amount').eq('user_id', uid),
-        supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', uid),
+      ] = await queryAll([
+        allRows(() => supabase.from('expenses').select('id, amount, date, category, note, account_id').eq('user_id', uid).gte('date', fetchStart)),
+        allRows(() => supabase.from('incomes').select('id, amount, date, source, account_id').eq('user_id', uid).gte('date', fetchStart)),
+        allRows(() => supabase.from('expenses').select('account_id, amount').eq('user_id', uid)),
+        allRows(() => supabase.from('incomes').select('account_id, amount').eq('user_id', uid)),
+        allRows(() => supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', uid)),
         supabase.from('accounts').select('id, initial_balance, type, is_active, name, color, currency').eq('user_id', uid),
         supabase.from('budgets').select('category_id, monthly_limit, currency').eq('user_id', uid),
-        supabase.from('categories').select('id, name, color, is_need').eq('user_id', uid),
-        supabase.from('debts').select('name, interest_rate, minimum_payment, current_balance, starting_balance, currency').eq('user_id', uid).eq('is_active', true),
+        supabase.from('categories').select('id, name, icon, color, is_need').eq('user_id', uid),
+        supabase.from('debts').select('name, interest_rate, minimum_payment, current_balance, starting_balance, currency, is_active, linked_credit_account_id').eq('user_id', uid).eq('is_active', true),
         supabase.from('savings_goals').select('id, name, target_amount, current_amount, currency').eq('user_id', uid),
-        supabase.from('goal_contributions').select('amount, date, goal_id').eq('user_id', uid).gte('date', iso(trendStart)),
-        supabase.from('bills').select('id, name, amount, currency, due_day').eq('user_id', uid).eq('is_active', true),
+        supabase.from('goal_contributions').select('amount, date, goal_id').eq('user_id', uid).gte('date', iso(trend[0])),
+        supabase.from('bills').select('id, name, amount, currency, due_day, created_at').eq('user_id', uid).eq('is_active', true),
         supabase.from('bill_statuses').select('bill_id, is_paid').eq('user_id', uid).eq('month', now.getMonth()).eq('year', now.getFullYear()),
         supabase.from('recurring_transactions').select('type, amount, next_due, frequency, is_active, account_id').eq('user_id', uid),
         supabase.from('assets').select('value, currency').eq('user_id', uid),
@@ -72,10 +88,10 @@ export function useAnalytics(range = '6mo') {
       ]);
 
       const cats = catRes.data || [];
-      const byId = {}; const colorByName = {}; const needByName = {};
-      cats.forEach((cat) => { byId[cat.id] = cat; colorByName[cat.name] = cat.color; needByName[cat.name] = !!cat.is_need; });
-      const resolveName = (v) => (UUID_RE.test(v || '') && byId[v] ? byId[v].name : v);
-      const colorFor = (name, i) => hsl(colorByName[name] || CHART_COLORS[i % CHART_COLORS.length]);
+      const byId = {}; const needByName = {};
+      cats.forEach((cat) => { byId[cat.id] = cat; needByName[cat.name] = !!cat.is_need; });
+      const resolveName = categoryNamer(cats);
+      const colorFor = (name) => hsl(categoryLook(name, cats).color);
 
       // Pre-convert each transaction into the display currency (its account's
       // currency → display) so every flow aggregate below is currency-correct.
@@ -91,14 +107,10 @@ export function useAnalytics(range = '6mo') {
       const rowCvt = (v, cur) => convert(Number(v || 0), cur || displayCur, displayCur);
       const allExp = (exRes.data || []).map((e) => ({ ...e, _amt: cvt(e.amount, e.account_id) }));
       const allInc = (inRes.data || []).map((i) => ({ ...i, _amt: cvt(i.amount, i.account_id) }));
-      const inPeriod = (dstr) => { const d = dstr; return d >= iso(periodStart) && d < iso(periodEnd); };
+      const inPeriod = (dstr) => { const d = dstr; return d >= periodStart && d < periodEnd; };
 
       // ── Monthly buckets (trend) ───────────────────────────────
-      const months = [];
-      for (let i = monthsBack - 1; i >= 0; i--) {
-        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        months.push({ key: monthKey(d), label: new Intl.DateTimeFormat('en-US', { month: 'short' }).format(d), income: 0, expense: 0, needs: 0, wants: 0 });
-      }
+      const months = trend.map((d) => ({ key: monthKey(d), label: monthName(d.getMonth(), { short: true }), income: 0, expense: 0, needs: 0, wants: 0 }));
       const midx = {}; months.forEach((m, i) => { midx[m.key] = i; });
       allExp.forEach((e) => {
         const k = String(e.date).slice(0, 7);
@@ -115,21 +127,23 @@ export function useAnalytics(range = '6mo') {
       const needsWantsMonthly = months.map((m) => ({ label: m.label, needs: m.needs, wants: m.wants }));
 
       // ── Period aggregates ─────────────────────────────────────
-      const byCat = {}; const byMerchant = {}; const weekday = WEEKDAYS.map((w) => ({ label: w, value: 0 }));
+      const byCat = {}; const byMerchant = {}; const byWeekday = WEEKDAYS.map((w) => ({ label: w, value: 0 }));
       let needs = 0; let wants = 0; let totalExpense = 0;
       allExp.filter((e) => inPeriod(String(e.date))).forEach((e) => {
-        const name = resolveName(e.category) || 'Uncategorized';
+        const name = resolveName(e.category);
         const amt = e._amt;
         byCat[name] = (byCat[name] || 0) + amt;
         const merch = (e.note || name).trim();
         byMerchant[merch] = (byMerchant[merch] || 0) + amt;
-        weekday[new Date(String(e.date) + 'T00:00:00').getDay()].value += amt;
+        byWeekday[parseLocalDate(e.date).getDay()].value += amt;
         totalExpense += amt;
         if (needByName[name]) needs += amt; else wants += amt;
       });
-      const categories = Object.entries(byCat).map(([name, value], i) => ({ name, value, color: colorFor(name, i), isNeed: !!needByName[name] })).sort((a, b) => b.value - a.value);
+      const categories = Object.entries(byCat).map(([name, value]) => ({ name, value, color: colorFor(name), isNeed: !!needByName[name] })).sort((a, b) => b.value - a.value);
       const donut = totalExpense > 0 ? categories.map((x) => ({ color: x.color, share: x.value / totalExpense })) : [];
       const merchants = Object.entries(byMerchant).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 8);
+
+      const weekday = byWeekday.map((_, i) => byWeekday[(i + weekStartsOn()) % 7]);
 
       const bySource = {}; let totalIncome = 0;
       allInc.filter((i2) => inPeriod(String(i2.date))).forEach((i2) => {
@@ -139,12 +153,16 @@ export function useAnalytics(range = '6mo') {
       });
       const incomeBySource = Object.entries(bySource).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
 
-      // Budget vs actual (this-period spend against the monthly limit).
+      // Budget vs actual. Limits are monthly, so a longer period is compared with
+      // the limit times its months, never a year of spending with one month.
+      const firstDate = [...allExp, ...allInc].filter((r) => inPeriod(String(r.date))).map((r) => r.date).sort()[0];
+      const periodMonths = mode === 'month' ? 1 : monthsInRange(periodStart, periodEnd, { firstActivity: firstDate, now });
       const limitByName = {};
       (budRes.data || []).forEach((b) => { const n = byId[b.category_id]?.name; if (n) limitByName[n] = rowCvt(b.monthly_limit, b.currency); });
-      const budgetVsActual = Object.entries(limitByName).filter(([, lim]) => lim > 0).map(([name, limit], i) => {
+      const budgetVsActual = Object.entries(limitByName).filter(([, lim]) => lim > 0).map(([name, perMonthLimit]) => {
+        const limit = perMonthLimit * periodMonths;
         const actual = byCat[name] || 0;
-        return { label: name, actual, limit, pct: Math.min(100, (actual / limit) * 100), color: actual > limit ? c('expense') : colorFor(name, i) };
+        return { label: name, actual, limit, pct: Math.min(100, (actual / limit) * 100), color: actual > limit ? c('expense') : colorFor(name) };
       }).sort((a, b) => b.actual - a.actual);
 
       // ── Balances / net worth ──────────────────────────────────
@@ -152,18 +170,36 @@ export function useAnalytics(range = '6mo') {
       const manualAssets = (assetRes.data || []).reduce((s2, a) => s2 + rowCvt(a.value, a.currency), 0);
       const manualLiabs = (liabRes.data || []).reduce((s2, a) => s2 + rowCvt(a.value, a.currency), 0);
       const totalAssets = bal.assets + manualAssets;
-      const totalLiabilities = bal.liabilities + manualLiabs;
+      const trackedDebt = countableDebts(debtRes.data || [], acctRes.data || []).reduce((s2, d) => s2 + rowCvt(d.current_balance, d.currency), 0);
+      const totalLiabilities = bal.liabilities + manualLiabs + trackedDebt;
       const netWorth = totalAssets - totalLiabilities;
-      const accountsList = bal.list.filter((a) => a.isActive).map((a) => ({ label: a.name, value: Math.abs(a.balance), color: a.credit ? c('expense') : c('primary') })).sort((a, b) => b.value - a.value);
-      // Net-worth trend: back-project current net worth by removing each month's net.
-      const nwTrend = [];
-      let nwRun = netWorth;
-      for (let i = monthly.length - 1; i >= 0; i--) { nwTrend.unshift({ label: monthly[i].label, value: Math.round(nwRun) }); nwRun -= monthly[i].net; }
+      const accountsList = bal.list.filter((a) => a.isActive).map((a) => ({ label: a.name, value: rowCvt(a.balance, a.currency), color: a.credit ? c('expense') : c('primary') })).sort((a, b) => b.value - a.value);
+      const flows = [...allInc.map((r) => ({ date: r.date, net: r._amt })), ...allExp.map((r) => ({ date: r.date, net: -r._amt }))];
+      const past = netWorthHistory(netWorth, flows, months.map((m) => m.key));
+      const nwTrend = months.map((m, i) => ({ label: m.label, value: Math.round(past[i]) }));
+
+      // ── The last six whole months, for the forecast and health score ──
+      const recentKeys = [];
+      for (let i = FORECAST_MONTHS; i >= 0; i--) recentKeys.push(monthKey(new Date(now.getFullYear(), now.getMonth() - i, 1)));
+      const recentBy = {};
+      recentKeys.forEach((k) => { recentBy[k] = { income: 0, expense: 0 }; });
+      allExp.forEach((r) => { const m = recentBy[String(r.date).slice(0, 7)]; if (m) m.expense += r._amt; });
+      allInc.forEach((r) => { const m = recentBy[String(r.date).slice(0, 7)]; if (m) m.income += r._amt; });
+      const thisMonth = recentBy[recentKeys[recentKeys.length - 1]];
+      // Months before the first entry are not months of spending nothing.
+      const whole = recentKeys.slice(0, -1).map((k) => recentBy[k]);
+      const firstActive = whole.findIndex((m) => m.income || m.expense);
+      const completeMonths = firstActive < 0 ? [] : whole.slice(firstActive).map((m) => ({ ...m, net: m.income - m.expense }));
+
+      const spentThisMonth = {};
+      allExp.filter((e) => String(e.date).slice(0, 7) === monthKey(now)).forEach((e) => { const n = resolveName(e.category); spentThisMonth[n] = (spentThisMonth[n] || 0) + e._amt; });
+      const limits = Object.entries(limitByName).filter(([, lim]) => lim > 0);
+      const budgetAdherence = limits.length ? limits.filter(([n, lim]) => (spentThisMonth[n] || 0) <= lim).length / limits.length : null;
 
       // ── Debt ──────────────────────────────────────────────────
       const debts = (debtRes.data || []).map((d) => ({
         name: d.name, current: rowCvt(d.current_balance, d.currency),
-        starting: rowCvt(d.starting_balance || d.current_balance, d.currency),
+        starting: rowCvt(Math.max(Number(d.starting_balance || 0), Number(d.current_balance || 0)), d.currency),
         apr: Number(d.interest_rate || 0), min: rowCvt(d.minimum_payment, d.currency),
       }));
       const debtTotal = debts.reduce((s, d) => s + d.current, 0);
@@ -175,6 +211,7 @@ export function useAnalytics(range = '6mo') {
         .map((d) => ({ bal: d.current, apr: Math.max(0, d.apr), min: Math.max(0, d.min) }))
         .sort((a, b) => b.apr - a.apr);
       const monthlyPool = payoff.reduce((s, d) => s + d.min, 0);
+      const monthAhead = (n) => monthName(now.getMonth() + n, { short: true });
       const debtPayoff = [{ label: 'Now', value: Math.round(debtTotal) }];
       let mo = 0;
       while (payoff.some((d) => d.bal > 0.5) && mo < 12) {
@@ -183,7 +220,7 @@ export function useAnalytics(range = '6mo') {
         let pay = monthlyPool;
         payoff.forEach((d) => { if (d.bal > 0 && pay > 0) { const p = Math.min(d.min, d.bal, pay); d.bal -= p; pay -= p; } }); // minimums
         for (const d of payoff) { if (pay <= 0.005) break; if (d.bal > 0) { const p = Math.min(pay, d.bal); d.bal -= p; pay -= p; } } // extra → highest APR
-        debtPayoff.push({ label: `+${mo}`, value: Math.round(payoff.reduce((s, d) => s + Math.max(0, d.bal), 0)) });
+        debtPayoff.push({ label: monthAhead(mo), value: Math.round(payoff.reduce((s, d) => s + Math.max(0, d.bal), 0)) });
       }
 
       // ── Goals ─────────────────────────────────────────────────
@@ -206,7 +243,7 @@ export function useAnalytics(range = '6mo') {
       // Known recurring commitments (shown in the run-rate card).
       // Recurring rows are denominated in their account, bills in their own
       // `currency` column; both land in the same recurringNet as each other.
-      const perMonth = (r) => { const f = String(r.frequency || 'monthly').toLowerCase(); let a = cvt(r.amount, r.account_id); if (f.includes('year')) a /= 12; else if (f.includes('week')) a *= 4.33; return a; };
+      const perMonth = (r) => cvt(r.amount, r.account_id) * (PER_MONTH[r.frequency] || 1);
       const activeRec = (recurRes.data || []).filter((r) => r.is_active !== false);
       const monthlyIncome = activeRec.filter((r) => r.type === 'income').reduce((s, r) => s + perMonth(r), 0);
       const monthlyRecExpense = activeRec.filter((r) => r.type === 'expense').reduce((s, r) => s + perMonth(r), 0);
@@ -215,7 +252,6 @@ export function useAnalytics(range = '6mo') {
       // Real behaviour: average net over the COMPLETE prior months (exclude the
       // current partial month). This works even when the user set up no recurring
       // items, and reflects what actually happens — not a straight line of nothing.
-      const completeMonths = monthly.slice(0, -1);
       const histAvgNet = completeMonths.length ? completeMonths.reduce((s, m) => s + m.net, 0) / completeMonths.length : 0;
       const useHistory = completeMonths.length >= 2;
       const projMonthlyNet = useHistory ? histAvgNet : recurringNet;
@@ -223,16 +259,18 @@ export function useAnalytics(range = '6mo') {
       // below zero — the "you'll run low around …" cash-flow warning.
       const fcSeries = []; let fcBal = bal.liquidAssets; let lowBalanceMonth = null;
       for (let i = 0; i <= 6; i++) {
-        fcSeries.push({ label: i === 0 ? 'Now' : `+${i}`, value: Math.round(fcBal) });
+        fcSeries.push({ label: i === 0 ? 'Now' : monthAhead(i), value: Math.round(fcBal) });
         if (i > 0 && fcBal < 0 && lowBalanceMonth == null) lowBalanceMonth = i;
         fcBal += projMonthlyNet;
       }
       const paidByBill = {}; (statusRes.data || []).forEach((s) => { if (s.is_paid) paidByBill[s.bill_id] = true; });
-      const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-      const upcomingBills = (billRes.data || []).filter((b) => !paidByBill[b.id]).map((b) => ({ name: b.name, amount: rowCvt(b.amount, b.currency), day: Math.min(Math.max(1, b.due_day || 1), daysInMonth) })).sort((a, b) => a.day - b.day);
+      const [y, mo0] = [now.getFullYear(), now.getMonth()];
+      const upcomingBills = (billRes.data || []).filter((b) => !paidByBill[b.id] && billAppliesTo(b, y, mo0))
+        .map((b) => ({ name: b.name, amount: rowCvt(b.amount, b.currency), date: iso(new Date(y, mo0, dueDayIn(b, y, mo0))) }))
+        .sort((a, b) => (a.date < b.date ? -1 : 1));
 
       setData({
-        range, monthly, cumulative, needsWantsMonthly,
+        periodMonths, monthly, cumulative, needsWantsMonthly,
         categories, donut, merchants, budgetVsActual, weekday, totalExpense,
         incomeBySource, incomeStreams: incomeBySource.length, totalIncome, net: totalIncome - totalExpense,
         netWorth, totalAssets, totalLiabilities, accountsList, nwTrend,
@@ -241,11 +279,14 @@ export function useAnalytics(range = '6mo') {
         needs, wants,
         forecast: { series: fcSeries, monthlyIncome, monthlyExpense: monthlyRecExpense, monthlyBills, recurringNet, monthlyNet: projMonthlyNet, basis: useHistory ? 'history' : 'recurring', lowBalanceMonth, hasRecurring: activeRec.length > 0 },
         upcomingBills,
+        health: {
+          completeMonths, thisMonth, budgetAdherence, liquidAssets: bal.liquidAssets, totalDebt: totalLiabilities,
+        },
         multiCurrency: bal.multiCurrency,
         displayCurrency: displayCur,
       });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [user, range, convert, settings.currency]);
+  }, [user, mode, year, month, periodStart, periodEnd, convert, settings.currency]);
 
   useEffect(() => { load(); }, [load, tick]);
 

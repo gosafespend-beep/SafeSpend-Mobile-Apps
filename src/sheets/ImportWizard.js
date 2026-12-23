@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, ActivityIndicator, Alert } from 'react-native';
-import { FormSheet } from '../components/FormSheet';
+import { View, Text, ActivityIndicator, Alert } from 'react-native';
+import { FormSheet, ChipField } from '../components/FormSheet';
+import { AccountField } from '../components/fields';
+import { formatDate } from '../lib/date';
+import { failureText } from '../lib/confirm';
+import { isNetworkError } from '../lib/query';
+import { useToast } from '../contexts/ToastContext';
 import { c, ff, num } from '../theme/tokens';
-import { Icon } from '../components';
+import { LinkButton } from '../components';
 import { money } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
@@ -11,22 +16,25 @@ import { useAccounts } from '../hooks/useAccounts';
 import { readTransactionFile, rowsToTransactions, importCSVTransactions, parseStatement, autoCategorizeRows } from '../lib/dataManagement';
 import { useFx } from '../contexts/FxContext';
 import { toUsd } from '../lib/fx';
-import { currencySymbol } from '../lib/format';
 import { track } from '../lib/analytics';
 
 const FIELDS = [
   { key: 'date', label: 'Date', required: true },
   { key: 'amount', label: 'Amount' },
-  { key: 'type', label: 'Type' },
+  { key: 'type', label: 'In or out' },
   { key: 'category', label: 'Category' },
-  { key: 'note', label: 'Description' },
-  { key: 'debit', label: 'Debit / out' },
-  { key: 'credit', label: 'Credit / in' },
+  { key: 'note', label: 'What it was' },
+  { key: 'debit', label: 'Money out' },
+  { key: 'credit', label: 'Money in' },
 ];
+
+/** Our own messages are written for people; the server's are not. */
+const why = (e) => (isNetworkError(e) ? failureText(e) : e?.message && !e.code ? e.message : failureText(e));
 
 export default function ImportWizard({ open, onClose, onDone, categories = [], currency, country = null, bottomInset = 0 }) {
   const { user } = useAuth();
   const { bump } = useRefresh();
+  const { show } = useToast();
   const { settings } = useSettings();
   const { data: acctData } = useAccounts();
   const { convert, hasRate } = useFx();
@@ -38,6 +46,7 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
   const [items, setItems] = useState([]); // normalized transactions ready to import
   const [accountId, setAccountId] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState(8);
 
   // Default the reconcile-to account to the first one (once accounts load).
   React.useEffect(() => { if (accountId == null && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
@@ -50,7 +59,7 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
   const targetCur = accounts.find((a) => a.id === accountId)?.currency || cur;
   const m0 = (n) => money(n, { currency: targetCur, cents: false });
 
-  const reset = () => { setStep('upload'); setFile(null); setMapping(null); setItems([]); setBusy(false); };
+  const reset = () => { setStep('upload'); setFile(null); setMapping(null); setItems([]); setShown(8); setBusy(false); };
   const close = () => { reset(); onClose && onClose(); };
 
   const pick = async () => {
@@ -69,20 +78,20 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
             categories: categories.map((x) => ({ name: x.name })), currency: cur, country,
           });
           if (!txns.length) {
-            Alert.alert('No transactions found', "We couldn't read any transactions from this file. If it's password-protected, unlock it first, then try again.");
+            Alert.alert('Nothing found', 'We couldn’t find any payments in this file. If it needs a password, save a copy without one and try again.');
             reset();
           } else {
             // Honesty guards: warn when the statement's currency doesn't match the
             // display currency, or when extraction may have stopped early.
             const warnings = [];
-            if (statementCurrency && statementCurrency !== cur) warnings.push(`This statement looks like it's in ${statementCurrency}, but amounts will be recorded on the account you pick — double-check the account's currency matches.`);
-            if (!complete) warnings.push('This statement may be longer than we could read — check the totals and re-import missing pages separately.');
+            if (statementCurrency && statementCurrency !== cur) warnings.push(`This statement looks like it is in ${statementCurrency}. Pick an account in the same currency.`);
+            if (!complete) warnings.push('This statement may be longer than we could read. Check the last date, and import the missing pages on their own.');
             if (warnings.length) Alert.alert('Check before importing', warnings.join('\n\n'));
             setItems(txns);
             setStep('preview');
           }
         } catch (e) {
-          Alert.alert('Could not read statement', e.message);
+          Alert.alert('We couldn’t read this file', why(e));
           reset();
         }
       } else {
@@ -92,7 +101,7 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
         setBusy(false);
       }
     } catch (e) {
-      Alert.alert('Could not read file', e.message);
+      Alert.alert('We couldn’t open this file', why(e));
       setBusy(false);
     }
   };
@@ -100,9 +109,9 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
   // Sheet path: apply the column mapping, then best-effort AI-categorize blanks.
   const goPreview = async () => {
     const rows = rowsToTransactions(file.rows, mapping);
-    if (mapping.date < 0) { Alert.alert('Pick the Date column', 'Choose which column holds the transaction date.'); return; }
-    if (mapping.amount < 0 && mapping.debit < 0 && mapping.credit < 0) { Alert.alert('Pick an Amount column', 'Choose an Amount, or Debit and Credit columns.'); return; }
-    if (rows.length === 0) { Alert.alert('No transactions found', 'Check your column choices — no valid rows were detected.'); return; }
+    if (mapping.date < 0) { Alert.alert('Which column has the date?', 'Choose it above and try again.'); return; }
+    if (mapping.amount < 0 && mapping.debit < 0 && mapping.credit < 0) { Alert.alert('Which column has the amount?', 'Choose Amount, or Money out and Money in.'); return; }
+    if (rows.length === 0) { Alert.alert('Nothing found', 'No rows fit these columns. Check your choices.'); return; }
     setBusy(true);
     let final = rows;
     let aiStats = null;
@@ -118,14 +127,9 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
     // their reports were dominated by it. Say so, once, and only when it's the
     // AI that broke rather than there being nothing to categorize.
     if (aiStats && aiStats.attempted > 0 && aiStats.applied === 0) {
-      Alert.alert(
-        'Categories need a hand',
-        "We couldn't auto-categorize these rows, so they'll import as Uncategorized. You can set categories now in the preview, or edit them later.",
-      );
+      Alert.alert('No categories this time', 'We couldn’t sort these for you, so they come in as Uncategorized. You can change each one in Activity.');
     }
   };
-
-  const previewTotal = items.reduce((s, r) => s + (r.type === 'expense' ? -r.amount : r.amount), 0);
 
   const runImport = async () => {
     setStep('importing'); setBusy(true);
@@ -137,125 +141,63 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
       track('statement_import_done', { count: expenses + incomes, skipped, source: file?.kind });
       bump();
       const added = expenses + incomes;
-      Alert.alert('Imported', skipped > 0
-        ? `Added ${added} transaction${added === 1 ? '' : 's'}. Skipped ${skipped} already in your records.`
-        : `Added ${added} transaction${added === 1 ? '' : 's'}.`);
+      show(`${added} ${added === 1 ? 'entry' : 'entries'} added${skipped > 0 ? `, ${skipped} you already had` : ''}`);
       onDone && onDone();
       close();
-    } catch (e) { Alert.alert('Import failed', e.message); setStep('preview'); setBusy(false); }
+    } catch (e) { Alert.alert('Nothing was imported', why(e)); setStep('preview'); setBusy(false); }
   };
 
-  const title = step === 'mapping' ? 'Match columns'
-    : step === 'extracting' ? 'Reading statement'
-    : step === 'preview' ? 'Review import' : 'Import transactions';
-  const onSave = step === 'upload' ? pick
-    : step === 'mapping' ? goPreview
-    : step === 'preview' ? runImport : undefined;
-  const saveLabel = step === 'upload' ? 'Choose a file'
-    : step === 'mapping' ? 'Preview'
-    : step === 'preview' ? `Import ${items.length}`
-    : step === 'extracting' ? 'Reading…' : 'Importing…';
+  const title = { mapping: 'Match the columns', extracting: 'Reading your file', preview: 'Check before adding', importing: 'Check before adding' }[step] || 'Import from a file';
+  const onSave = { upload: pick, mapping: goPreview, preview: runImport }[step];
+  const saveLabel = { upload: 'Choose a file', mapping: 'Continue', preview: `Add ${items.length} ${items.length === 1 ? 'entry' : 'entries'}`, importing: 'Adding…' }[step];
+  const small = { fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted') };
+  const total = (type) => items.filter((r) => r.type === type).reduce((s, r) => s + r.amount, 0);
 
   return (
-    <FormSheet open={open} onClose={close} title={title} onSave={onSave} saving={busy} saveLabel={saveLabel} bottomInset={bottomInset}>
+    <FormSheet open={open} onClose={close} title={title} onSave={onSave} saving={busy} saveLabel={saveLabel} bottomInset={bottomInset} feature="import">
       {step === 'upload' ? (
-        <View style={{ gap: 12, paddingVertical: 8 }}>
-          <Text style={{ fontSize: 14, color: c('fg'), lineHeight: 20 }}>Import many transactions at once from a bank statement or spreadsheet.</Text>
-          <View style={{ gap: 8 }}>
-            {[
-              { icon: 'receipt', title: 'PDF statement', body: 'Snap or upload your bank/card statement — AI reads and categorizes every line.' },
-              { icon: 'barChart', title: 'CSV or Excel export', body: "Match the columns and preview before anything's added." },
-            ].map((r) => (
-              <View key={r.title} style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', padding: 12, borderRadius: 12, backgroundColor: c('surfaceSecondary') }}>
-                <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: c('primary', 0.14), alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name={r.icon} size={17} color={c('primary')} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('fg') }}>{r.title}</Text>
-                  <Text style={{ fontSize: 11.5, color: c('fgMuted'), lineHeight: 17, marginTop: 1 }}>{r.body}</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-          <Text style={{ fontSize: 11, color: c('fgMuted'), lineHeight: 17 }}>Supports PDF, image, .csv and .xlsx. You'll always review everything before it's saved. Password-protected PDFs need to be unlocked first.</Text>
-        </View>
+        <>
+          <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: c('fg') }}>Use a statement from your bank, as a PDF, a photo, or a CSV or Excel file. You check everything before it is added.</Text>
+          <Text style={small}>PDFs and photos are read by an AI service. Entries you already have are skipped.</Text>
+        </>
       ) : null}
 
       {step === 'extracting' ? (
         <View style={{ alignItems: 'center', gap: 14, paddingVertical: 34 }}>
           <ActivityIndicator size="large" color={c('primary')} />
-          <Text style={{ fontSize: 14, fontFamily: ff.med, color: c('fg') }}>Reading your statement…</Text>
-          <Text style={{ fontSize: 12, color: c('fgMuted'), textAlign: 'center', maxWidth: 260, lineHeight: 18 }}>
-            Extracting and categorizing every transaction. This can take a moment for long statements.
-          </Text>
+          <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>Long statements can take a minute.</Text>
         </View>
       ) : null}
 
       {step === 'mapping' && file?.kind === 'sheet' ? (
-        <View style={{ gap: 14 }}>
-          <Text style={{ fontSize: 12, color: c('fgMuted') }}>{`${file.name} · ${file.rows.length} rows`}</Text>
+        <>
+          <Text style={small}>{`${file.name}, ${file.rows.length} rows. Tell us what each column holds.`}</Text>
           {FIELDS.map((f) => (
-            <View key={f.key}>
-              <Text style={{ fontSize: 11, fontFamily: ff.semi, letterSpacing: 0.5, textTransform: 'uppercase', color: c('fgMuted'), marginBottom: 6 }}>
-                {f.label}{f.required ? ' *' : ''}
-              </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                <Chip label="—" active={mapping[f.key] < 0} onPress={() => setMapping({ ...mapping, [f.key]: -1 })} />
-                {file.headers.map((h, i) => (
-                  <Chip key={i} label={h || `Col ${i + 1}`} active={mapping[f.key] === i} onPress={() => setMapping({ ...mapping, [f.key]: i })} />
-                ))}
-              </ScrollView>
-            </View>
+            <ChipField key={f.key} label={f.required ? `${f.label} (needed)` : f.label} value={mapping[f.key]} onChange={(v) => setMapping({ ...mapping, [f.key]: v })}
+              options={[{ value: -1, label: 'None' }, ...file.headers.map((h, i) => ({ value: i, label: h || `Column ${i + 1}` }))]} />
           ))}
-        </View>
+        </>
       ) : null}
 
       {step === 'preview' || step === 'importing' ? (
-        <View style={{ gap: 10 }}>
-          {/* Reconcile-to account — so imported rows move balances & net worth. */}
-          {accounts.length > 0 ? (
-            <View style={{ gap: 6 }}>
-              <Text style={{ fontSize: 11, fontFamily: ff.semi, letterSpacing: 0.5, textTransform: 'uppercase', color: c('fgMuted') }}>Add to account</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {accounts.map((a) => (
-                  <Chip
-                    key={a.id}
-                    label={`${a.name}${a.currency && a.currency !== cur ? ` · ${currencySymbol(a.currency)}` : ''}`}
-                    active={accountId === a.id}
-                    onPress={() => setAccountId(a.id)}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          ) : null}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Text style={{ fontSize: 13, color: c('fgMuted') }}>{`${items.length} transactions`}</Text>
-            <Text style={[num(700), { fontSize: 13, color: previewTotal >= 0 ? c('income') : c('expense') }]}>{`${previewTotal >= 0 ? '+' : '-'}${m0(Math.abs(previewTotal))}`}</Text>
-          </View>
-          <View style={{ borderRadius: 12, backgroundColor: c('surfaceSecondary'), overflow: 'hidden' }}>
-            {items.slice(0, 8).map((r, i) => (
-              <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 9, paddingHorizontal: 12, borderTopWidth: i ? 1 : 0, borderTopColor: c('border', 0.4) }}>
+        <>
+          <AccountField label="Which account is this?" accounts={accounts} value={accountId} onChange={setAccountId} />
+          <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }}>{[total('expense') > 0 && `${m0(total('expense'))} out`, total('income') > 0 && `${m0(total('income'))} in`].filter(Boolean).join(', ')}</Text>
+          <View style={{ borderRadius: 12, backgroundColor: c('surfaceSecondary') }}>
+            {items.slice(0, shown).map((r, i) => (
+              <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 12, borderTopWidth: i ? 1 : 0, borderTopColor: c('border') }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 13, color: c('fg') }} numberOfLines={1}>{r.note || r.category}</Text>
-                  <Text style={{ fontSize: 11, color: c('fgMuted') }}>{`${r.date} · ${r.category}`}</Text>
+                  <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{r.note || r.category}</Text>
+                  <Text style={small} numberOfLines={1}>{`${formatDate(r.date)} · ${r.category}`}</Text>
                 </View>
-                <Text style={[num(600), { fontSize: 13, color: r.type === 'income' ? c('income') : c('expense') }]}>{`${r.type === 'income' ? '+' : '-'}${m0(r.amount)}`}</Text>
+                <Text style={[num(600), { fontSize: 15, color: r.type === 'income' ? c('income') : c('fg') }]}>{`${r.type === 'income' ? '+' : '-'}${m0(r.amount)}`}</Text>
               </View>
             ))}
           </View>
-          {items.length > 8 ? <Text style={{ fontSize: 11, color: c('fgMuted'), textAlign: 'center' }}>{`+ ${items.length - 8} more`}</Text> : null}
-          {file?.kind === 'pdf' ? <Text style={{ fontSize: 11, color: c('fgMuted'), textAlign: 'center', lineHeight: 16 }}>AI-read from your statement — double-check amounts before importing.</Text> : null}
-          {step === 'importing' ? <View style={{ padding: 10, alignItems: 'center' }}><ActivityIndicator color={c('primary')} /></View> : null}
-        </View>
+          {items.length > shown ? <View style={{ alignSelf: 'center' }}><LinkButton onPress={() => setShown(shown + 50)}>{`Show more (${items.length - shown} left)`}</LinkButton></View> : null}
+          {file?.kind === 'pdf' ? <Text style={small}>These were read from your file and can be wrong. Check the amounts.</Text> : null}
+        </>
       ) : null}
     </FormSheet>
-  );
-}
-
-function Chip({ label, active, onPress }) {
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: !!active }} accessibilityLabel={label} style={{ paddingVertical: 7, paddingHorizontal: 12, borderRadius: 9999, backgroundColor: active ? c('primary') : c('surfaceSecondary'), borderWidth: 1, borderColor: active ? 'transparent' : c('border') }}>
-      <Text style={{ fontSize: 12, fontFamily: ff.med, color: active ? '#fff' : c('fg') }} numberOfLines={1}>{label}</Text>
-    </Pressable>
   );
 }

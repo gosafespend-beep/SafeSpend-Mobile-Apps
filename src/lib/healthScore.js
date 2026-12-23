@@ -54,11 +54,11 @@ export function computeHealthScore({
 
   const round = (n) => (n == null ? null : Math.round(n));
   const factors = [
-    { key: 'runway', label: 'Emergency runway', score: round(runwayScore), weight: 0.30, detail: runwayKnown ? runwayLine(runwayMonths) : 'Not enough spending history yet' },
-    { key: 'savings', label: 'Savings rate', score: round(savingsScore), weight: 0.25, detail: hasIncomeHistory ? `${Math.round(savingsRate)}% of income saved this period` : 'No income recorded yet' },
-    { key: 'budget', label: 'Budget adherence', score: round(adherenceScore), weight: 0.15, detail: budgetAdherence == null ? 'No budgets set yet' : `${Math.round(budgetAdherence * 100)}% of budgets on track` },
-    { key: 'debt', label: 'Debt load', score: round(debtScore), weight: 0.20, detail: debtToIncome == null ? 'No income recorded to weigh your debt against' : debtToIncome > 0 ? `Debt is ${debtToIncome.toFixed(1)}× your annual income` : 'No tracked debt' },
-    { key: 'trend', label: 'Spending trend', score: round(trendScore), weight: 0.10, detail: trendKnown ? trendLine(spendTrendPct) : 'Not enough history to compare months' },
+    { key: 'runway', label: 'Cushion', score: round(runwayScore), weight: 0.30, detail: runwayKnown ? runwayLine(runwayMonths) : 'Shows after your first full month' },
+    { key: 'savings', label: 'Saving', score: round(savingsScore), weight: 0.25, detail: hasIncomeHistory ? savingsRate >= 0 ? `You keep ${Math.round(savingsRate)}% of your income` : 'You spend more than you earn' : 'No income added yet' },
+    { key: 'budget', label: 'Budgets', score: round(adherenceScore), weight: 0.15, detail: budgetAdherence == null ? 'No budgets set' : `${Math.round(budgetAdherence * 100)}% of them within the limit` },
+    { key: 'debt', label: 'Debt', score: round(debtScore), weight: 0.20, detail: debtToIncome == null ? 'Add your income to compare it with what you owe' : debtToIncome > 0 ? `You owe ${Math.max(1, Math.round(debtToIncome * 100))}% of a year’s income` : 'No debts added' },
+    { key: 'trend', label: 'Spending trend', score: round(trendScore), weight: 0.10, detail: trendKnown ? trendLine(spendTrendPct) : 'Shows after two full months' },
   ];
 
   // Weight only what we could actually measure, re-normalising so an excluded
@@ -72,21 +72,21 @@ export function computeHealthScore({
   return {
     score,
     grade: score == null ? null : gradeFor(score),
-    label: score == null ? 'Not enough data yet' : labelFor(score),
+    label: score == null ? 'Not enough yet' : labelFor(score),
     factors,
     insufficient: score == null,
   };
 }
 
 function runwayLine(m) {
-  if (m <= 0) return 'No cash buffer yet';
-  if (m < 1) return `About ${Math.round(m * 30)} days of expenses covered`;
-  return `About ${m.toFixed(1)} months of expenses covered`;
+  if (m <= 0) return 'Nothing set aside yet';
+  if (m < 1) { const d = Math.max(1, Math.round(m * 30)); return `Your money covers about ${d} day${d === 1 ? '' : 's'} of spending`; }
+  return `Your money covers about ${m.toFixed(1).replace(/\.0$/, '')} month${m.toFixed(1) === '1.0' ? '' : 's'} of spending`;
 }
 function trendLine(pct) {
-  if (pct > 5) return `Spending up ${Math.round(pct)}% vs last month`;
-  if (pct < -5) return `Spending down ${Math.round(-pct)}% vs last month`;
-  return 'Spending steady vs last month';
+  if (pct > 5) return `${Math.round(pct)}% more than the month before`;
+  if (pct < -5) return `${Math.round(-pct)}% less than the month before`;
+  return 'About the same as the month before';
 }
 function gradeFor(s) { return s >= 85 ? 'A' : s >= 70 ? 'B' : s >= 55 ? 'C' : s >= 40 ? 'D' : 'E'; }
 function labelFor(s) {
@@ -95,4 +95,27 @@ function labelFor(s) {
   if (s >= 55) return 'Fair';
   if (s >= 40) return 'Needs work';
   return 'At risk';
+}
+
+/**
+ * The score's inputs from what useAnalytics knows about now. Averages use whole
+ * months only: a month that has just begun looks like a month of saving
+ * everything. With no whole month yet there is nothing to score.
+ */
+export function healthInputs({ completeMonths = [], budgetAdherence = null, liquidAssets = 0, totalDebt = 0 } = {}) {
+  const n = completeMonths.length;
+  const mean = (key) => (n ? completeMonths.reduce((s, x) => s + x[key], 0) / n : 0);
+  const income = mean('income');
+  const expense = mean('expense');
+  const [prev, last] = completeMonths.slice(-2);
+  return {
+    liquidAssets, avgMonthlyExpense: expense, budgetAdherence: n ? budgetAdherence : null,
+    savingsRate: income > 0 ? ((income - expense) / income) * 100 : 0,
+    hasIncomeHistory: income > 0,
+    // Owing with no income to compare it with can't be measured, and neither can
+    // owing nothing before anything has been logged.
+    debtToIncome: income > 0 ? totalDebt / (income * 12) : totalDebt > 0 || !n ? null : 0,
+    spendTrendPct: n >= 2 && prev.expense > 0 ? ((last.expense - prev.expense) / prev.expense) * 100 : 0,
+    monthsOfHistory: n,
+  };
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, Pressable, Animated, StyleSheet } from 'react-native';
 import { c, ff, glow } from '../theme/tokens';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 /**
  * A one-shot "show, don't tell" tooltip anchored above the FAB. Replaces a wall
@@ -8,18 +9,20 @@ import { c, ff, glow } from '../theme/tokens';
  * A light scrim makes it pop; tapping anywhere dismisses.
  */
 export default function Coachmark({ visible, text, onDismiss, bottom = 160 }) {
+  const reduced = useReducedMotion();
   const anim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (visible) {
+    if (visible && reduced) anim.setValue(1);
+    else if (visible) {
       Animated.spring(anim, { toValue: 1, useNativeDriver: true, friction: 7, tension: 60 }).start();
     }
-  }, [visible, anim]);
+  }, [visible, anim, reduced]);
 
   if (!visible) return null;
 
   return (
-    <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel="Dismiss tip" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)', zIndex: 40 }]}>
+    <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel={`${text} Tap to close`} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)', zIndex: 40 }]}>
       <Animated.View
         style={{
           position: 'absolute',
@@ -32,8 +35,8 @@ export default function Coachmark({ visible, text, onDismiss, bottom = 160 }) {
         }}
       >
         <View style={[{ backgroundColor: c('primary'), paddingVertical: 12, paddingHorizontal: 14, borderRadius: 13 }, glow(c('primary'), 0.4)]}>
-          <Text style={{ color: '#fff', fontSize: 14, fontFamily: ff.semi, lineHeight: 19 }}>{text}</Text>
-          <Text style={{ color: '#fff', opacity: 0.75, fontSize: 11, marginTop: 6 }}>Tap anywhere to dismiss</Text>
+          <Text style={{ color: c('onPrimary'), fontSize: 15, fontFamily: ff.semi, lineHeight: 20 }}>{text}</Text>
+          <Text style={{ color: c('onPrimary'), fontSize: 13, fontFamily: ff.reg, marginTop: 6 }}>Tap anywhere to close</Text>
         </View>
         {/* Arrow pointing down toward the FAB (which sits at the bottom-right). */}
         <View style={{ width: 0, height: 0, borderLeftWidth: 8, borderRightWidth: 8, borderTopWidth: 9, borderStyle: 'solid', borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: c('primary'), marginRight: 20 }} />

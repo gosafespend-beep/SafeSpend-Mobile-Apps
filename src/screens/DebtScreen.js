@@ -1,177 +1,119 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Pressable, ActivityIndicator, Alert } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { c, ff, num, shadow } from '../theme/tokens';
-import { ProgressBar, SectionHeader, Button, Icon } from '../components';
-import { Reveal } from '../components/motion';
-import { money } from '../lib/format';
-import { supabase } from '../lib/supabase';
-import { useDebts } from '../hooks/useDebts';
+import { View, Text, Pressable } from 'react-native';
+import { c, ff, num } from '../theme/tokens';
+import { ProgressBar, SectionHeader, Button, Badge, LinkButton, MenuButton } from '../components';
+import { Hero, HeroAmount } from '../components/Hero';
+import { OptionCards } from '../components/fields';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { ScreenSkeleton } from '../components/Skeleton';
+import ActionSheet from '../components/ActionSheet';
+import { money } from '../lib/format';
+import { supabase } from '../lib/supabase';
+import { mustSucceed } from '../lib/query';
+import { confirmDelete } from '../lib/confirm';
+import { durationLabel } from '../lib/payoff';
+import { useDebts } from '../hooks/useDebts';
 import { useSettings } from '../contexts/SettingsContext';
+import { useEntitlement } from '../contexts/EntitlementContext';
 import { useCelebration } from '../contexts/CelebrationContext';
 import { AddDebtSheet, PaymentSheet } from '../sheets/DebtSheets';
-import ActionSheet from '../components/ActionSheet';
-import { bumpRefresh } from '../contexts/RefreshContext';
+
+export const deleteDebt = (d, done) => confirmDelete({
+  title: `Delete ${d.name}?`, message: 'The debt and its payment history are removed. This can’t be undone.',
+  run: async () => {
+    await mustSucceed(supabase.from('debt_payments').delete().eq('debt_id', d.id));
+    await mustSucceed(supabase.from('debts').delete().eq('id', d.id));
+  },
+  done,
+});
+
+/** How long at the minimum payment, or why that can't be said. */
+export function payoffText(d) {
+  if (d.nativeCurrent <= 0) return 'Paid off';
+  if (!d.payoff) return 'Add a minimum payment to see how long this takes';
+  if (d.payoff.never) return 'The minimum payment doesn’t cover the interest, so this debt keeps growing';
+  return `${durationLabel(d.payoff.months)} at the minimum payment`;
+}
 
 export default function DebtScreen({ onOpen }) {
   const [method, setMethod] = useState('avalanche');
-  const { ordered, total, totalStart, paid, loading, empty, error, reload } = useDebts(method);
+  const { ordered, total, totalStart, paid, loaded, empty, error, reload } = useDebts(method);
   const { settings } = useSettings();
-  const m0 = (n) => money(n, { currency: settings.currency, cents: false });
-  const [addOpen, setAddOpen] = useState(false);
-  const [editDebt, setEditDebt] = useState(null);
-  const [payDebt, setPayDebt] = useState(null);
-  const [menuDebt, setMenuDebt] = useState(null);
+  const { requireWrite } = useEntitlement();
   const { celebrate } = useCelebration();
-  const paidOffRef = useRef(null);
+  const m0 = (n) => money(n, { currency: settings.currency, cents: false });
+  const [sheet, setSheet] = useState(null); // { kind: 'form' | 'pay', debt }
+  const [menu, setMenu] = useState(null);
+  const before = useRef(null);
 
-  // Celebrate when a debt is *newly* cleared to zero — the big emotional win.
+  // Only when a debt reaches zero now; never on first load.
   useEffect(() => {
-    if (loading) return;
-    const nowPaid = new Set(ordered.filter((d) => d.current <= 0).map((d) => d.id));
-    if (paidOffRef.current === null) { paidOffRef.current = nowPaid; return; }
-    let justPaid = false;
-    nowPaid.forEach((id) => { if (!paidOffRef.current.has(id)) justPaid = true; });
-    paidOffRef.current = nowPaid;
-    if (justPaid) celebrate('Debt paid off! 🎊');
-  }, [ordered, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!loaded) return;
+    const clear = new Set(ordered.filter((d) => d.nativeCurrent <= 0).map((d) => d.id));
+    const was = before.current;
+    before.current = clear;
+    const done = was && ordered.find((d) => clear.has(d.id) && !was.has(d.id));
+    if (done) celebrate(`${done.name} is paid off.`);
+  }, [ordered, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onLong = (d) => setMenuDebt(d);
-  const confirmDelete = (d) =>
-    Alert.alert('Delete debt?', 'The debt and its payment history will be removed.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete', style: 'destructive', onPress: async () => {
-          await supabase.from('debt_payments').delete().eq('debt_id', d.id);
-          const { error: e } = await supabase.from('debts').delete().eq('id', d.id);
-          if (e) Alert.alert('Could not delete', e.message); else bumpRefresh();
-        },
-      },
-    ]);
+  if (!loaded) return error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton />;
 
-  const priColors = {
-    high: { bg: c('expense', 0.18), fg: c('expense') },
-    medium: { bg: c('warning', 0.18), fg: c('warning') },
-    low: { bg: c('surfaceSecondary'), fg: c('fgMuted') },
-  };
-
-  if (error && empty) return <ErrorState onRetry={reload} />;
-  if (loading && empty) return <ScreenSkeleton rows={3} />;
-
-  const pctPaid = totalStart > 0 ? (paid / totalStart) * 100 : 0;
+  const open = (kind, debt = null) => requireWrite('debt', () => setSheet({ kind, debt }));
+  const owing = ordered.filter((d) => d.nativeCurrent > 0);
+  const pct = totalStart > 0 ? (paid / totalStart) * 100 : 0;
 
   return (
     <View style={{ padding: 14, paddingBottom: 28, gap: 12 }}>
-      {/* Total debt hero */}
-      <View style={{ borderRadius: 14, borderWidth: 1, borderColor: c('expense', 0.2), padding: 16, overflow: 'hidden' }}>
-        <LinearGradient colors={[c('expense', 0.1), 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-        <Text style={{ fontSize: 10, fontFamily: ff.semi, letterSpacing: 0.8, textTransform: 'uppercase', color: c('fgMuted') }}>Total debt remaining</Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.3} style={[num(700), { fontSize: 28, color: c('expense'), letterSpacing: -0.42, marginTop: 4 }]}>{m0(total)}</Text>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 10 }}>
-          <Text style={{ fontSize: 12, color: c('fgMuted') }}>{`Paid off ${m0(paid)} of ${m0(totalStart)}`}</Text>
-          <Text style={[num(600), { fontSize: 12, color: c('income') }]}>{`${Math.round(pctPaid)}%`}</Text>
-        </View>
-        <View style={{ marginTop: 8 }}>
-          <ProgressBar value={pctPaid} color={c('income')} height={6} />
-        </View>
-      </View>
-
-      {/* Method toggle */}
-      <View>
-        <Text style={{ fontSize: 11, fontFamily: ff.semi, letterSpacing: 0.6, textTransform: 'uppercase', color: c('fgMuted'), marginBottom: 8 }}>Payoff strategy</Text>
-        <View style={{ flexDirection: 'row', gap: 4, padding: 4, backgroundColor: c('surfaceSecondary'), borderRadius: 11 }}>
-          {[
-            ['avalanche', 'Avalanche', 'Highest APR first'],
-            ['snowball', 'Snowball', 'Smallest balance first'],
-          ].map(([id, label, hint]) => {
-            const active = method === id;
-            return (
-              <Pressable key={id} onPress={() => setMethod(id)} style={[{ flex: 1, paddingVertical: 10, borderRadius: 8, alignItems: 'center', gap: 2 }, active && { backgroundColor: c('surface'), ...shadow(1) }]}>
-                <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('fg') }}>{label}</Text>
-                <Text style={{ fontSize: 10, color: c('fgMuted') }}>{hint}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
-      <SectionHeader title="Debts in payoff order" action={<Pressable hitSlop={8} onPress={() => setAddOpen(true)}><Text style={{ color: c('primary'), fontSize: 12, fontFamily: ff.med }}>+ Add debt</Text></Pressable>} />
-
-      {/* This screen only knows about debts added here — it can't see what's owed
-          on credit accounts. Claiming "You're debt free 🎉" to someone carrying a
-          card balance is a confident falsehood about their money, so state what's
-          actually true: nothing is TRACKED here yet. */}
       {empty ? (
-        <EmptyState
-          icon="scale"
-          tone={c('fgMuted')}
-          title="No debts tracked yet"
-          message="Add a loan or card balance and we'll build your payoff plan. Balances on credit accounts are tracked separately under Accounts."
-          actionLabel="Add debt"
-          onAction={() => setAddOpen(true)}
-        />
+        // Only debts added here are known, so never claim someone owes nothing.
+        <EmptyState mascot="card" title="No debts added" message="Add a loan or a card you are paying down, and see how long it takes and what the interest costs." actionLabel="Add a debt" onAction={() => open('form')} />
+      ) : (
+        <Hero tone={total > 0 ? c('warning') : c('income')}>
+          <HeroAmount label="Left to pay" value={total} format={m0} />
+          <View style={{ marginTop: 12, marginBottom: 6 }}><ProgressBar value={pct} color={c('income')} height={8} /></View>
+          <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`${m0(paid)} of ${m0(totalStart)} paid (${Math.floor(pct)}%)`}</Text>
+        </Hero>
+      )}
+
+      {owing.length > 1 ? (
+        <OptionCards label="Where should extra money go first?" value={method} onChange={setMethod} options={[
+          { value: 'avalanche', label: 'Highest interest', hint: 'Costs you the least in the end.' },
+          { value: 'snowball', label: 'Smallest debt', hint: 'Clears one debt soonest.' },
+        ]} />
       ) : null}
 
-      {ordered.map((d, i) => {
-        const pct = d.starting > 0 ? ((d.starting - d.current) / d.starting) * 100 : 0;
-        const col = priColors[d.priority];
+      {empty ? null : <SectionHeader title="Your debts" action={<LinkButton icon="plus" onPress={() => open('form')}>Add a debt</LinkButton>} />}
+      {ordered.map((d) => {
+        const m = (n) => money(n, { currency: d.currency, cents: false });
+        const share = d.nativeStarting > 0 ? ((d.nativeStarting - d.nativeCurrent) / d.nativeStarting) * 100 : 0;
+        const first = owing.length > 1 && d.id === owing[0].id;
+        const clear = d.nativeCurrent <= 0;
         return (
-          <Reveal key={d.id} delay={i * 40}>
-          <Pressable onPress={() => onOpen && onOpen(d)} onLongPress={() => onLong(d)} delayLongPress={300} style={({ pressed }) => [{ backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, padding: 16, ...shadow(1) }, pressed && { backgroundColor: c('surfaceHover') }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
-              <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: c('primary', 0.2), alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={[num(700), { fontSize: 14, color: c('primary') }]}>{`#${i + 1}`}</Text>
-              </View>
+          <View key={d.id} style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: first ? c('primary', 0.6) : c('border'), borderRadius: 14, padding: 14, gap: 10 }}>
+            {first ? <Badge variant="primary">Put extra money here</Badge> : null}
+            <Pressable onPress={() => onOpen && onOpen(d)} accessible={false} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10 }, pressed && { opacity: 0.7 }]}>
               <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <Text style={{ fontSize: 14, fontFamily: ff.semi, color: c('fg') }}>{d.name}</Text>
-                  <View style={{ paddingVertical: 2, paddingHorizontal: 8, borderRadius: 9999, backgroundColor: col.bg }}>
-                    <Text style={{ fontSize: 10, fontFamily: ff.semi, color: col.fg }}>{d.priority}</Text>
-                  </View>
-                </View>
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
-                  <Text style={[num(400), { fontSize: 11, color: c('fgMuted') }]}>{`${d.apr}% APR`}</Text>
-                  <Text style={{ fontSize: 11, color: c('fgMuted') }}>·</Text>
-                  <Text style={[num(400), { fontSize: 11, color: c('fgMuted') }]}>{`${m0(d.min)}/mo min`}</Text>
-                </View>
+                <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{d.name}</Text>
+                <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{[`${d.apr}% a year`, d.nativeMin > 0 ? `${m(d.nativeMin)} a month` : null].filter(Boolean).join(' · ')}</Text>
               </View>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[num(700), { fontSize: 16, color: c('expense') }]}>{m0(d.current)}</Text>
-                <Text style={[num(400), { fontSize: 10, color: c('fgMuted'), marginTop: 2 }]}>{`of ${m0(d.starting)}`}</Text>
-              </View>
-            </View>
-            <View style={{ marginTop: 12 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                <Text style={{ fontSize: 11, color: c('fgMuted') }}>Progress</Text>
-                <Text style={{ fontSize: 11, color: c('income'), fontFamily: ff.semi }}>{`${pct.toFixed(0)}% paid`}</Text>
-              </View>
-              <ProgressBar value={pct} color={c('income')} height={5} />
-            </View>
-            <View style={{ marginTop: 12, flexDirection: 'row', gap: 8 }}>
-              <Button size="sm" variant="outline" icon="plus" onPress={() => setPayDebt(d)}>Make Payment</Button>
-              <Button size="sm" variant="ghost" onPress={() => onOpen && onOpen(d)}>Details</Button>
-            </View>
-          </Pressable>
-          </Reveal>
+              <Text style={[num(600), { fontSize: 15, color: clear ? c('income') : c('fg') }]}>{m(d.nativeCurrent)}</Text>
+              <MenuButton onPress={() => setMenu(d)} label={`Options for ${d.name}`} />
+            </Pressable>
+            <ProgressBar value={share} color={c('income')} />
+            <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: d.payoff?.never ? c('expense') : c('fgMuted') }}>{payoffText(d)}</Text>
+            {clear ? null : <Button block size="sm" variant="secondary" icon="plus" onPress={() => open('pay', d)}>Add a payment</Button>}
+          </View>
         );
       })}
 
-      <AddDebtSheet open={addOpen} onClose={() => setAddOpen(false)} onSaved={reload} />
-      <AddDebtSheet open={!!editDebt} editing={editDebt} onClose={() => setEditDebt(null)} onSaved={reload} />
-      <PaymentSheet open={!!payDebt} debt={payDebt} onClose={() => setPayDebt(null)} onSaved={reload} />
-      <ActionSheet
-        open={!!menuDebt}
-        title={menuDebt?.name}
-        onClose={() => setMenuDebt(null)}
-        options={menuDebt ? [
-          { label: 'Make payment', icon: 'plus', onPress: () => setPayDebt(menuDebt) },
-          { label: 'Edit debt', icon: 'pencil', onPress: () => setEditDebt(menuDebt) },
-          { label: 'Delete debt', icon: 'trash', destructive: true, onPress: () => confirmDelete(menuDebt) },
-        ] : []}
-      />
+      <AddDebtSheet open={sheet?.kind === 'form'} editing={sheet?.debt || null} onClose={() => setSheet(null)} />
+      <PaymentSheet open={sheet?.kind === 'pay'} debt={sheet?.debt} onClose={() => setSheet(null)} />
+      <ActionSheet open={!!menu} title={menu?.name} onClose={() => setMenu(null)} options={menu ? [
+        { label: 'Add a payment', icon: 'plus', onPress: () => open('pay', menu) },
+        { label: 'Edit', icon: 'pencil', onPress: () => open('form', menu) },
+        { label: 'Delete', icon: 'trash', destructive: true, onPress: () => deleteDebt(menu) },
+      ] : []} />
     </View>
   );
 }

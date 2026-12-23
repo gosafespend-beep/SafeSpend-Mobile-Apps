@@ -62,32 +62,10 @@ export function Reveal({ children, delay = 0, y = 8, duration = motion.duration.
     const a = Animated.timing(anim, { toValue: 1, duration, delay, easing: motion.easing.decelerate, useNativeDriver: true });
     a.start();
     return () => a.stop && a.stop();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reduced]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Animated.View style={[style, { opacity: anim, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [y, 0] }) }] }]}>
       {children}
     </Animated.View>
   );
-}
-
-/**
- * Returns a scale Animated.Value that gives a quick pulse whenever `dep` changes
- * (e.g. a number updated after a save). Skips the first render. Wrap the target
- * in Animated.View with transform:[{scale}]. Native-driven.
- */
-export function usePulse(dep, { skipFirst = true } = {}) {
-  const reduced = useReducedMotion();
-  const scale = useRef(new Animated.Value(1)).current;
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) { first.current = false; if (skipFirst) return undefined; }
-    if (reduced) return undefined;
-    const a = Animated.sequence([
-      Animated.timing(scale, { toValue: 1.06, duration: 110, useNativeDriver: true }),
-      Animated.spring(scale, { toValue: 1, ...motion.springBouncy, useNativeDriver: true }),
-    ]);
-    a.start();
-    return () => a.stop && a.stop();
-  }, [dep]); // eslint-disable-line react-hooks/exhaustive-deps
-  return scale;
 }

@@ -1,3 +1,5 @@
+import { parseAmount } from './amount';
+
 // Lightweight natural-language transaction parser for quick-add.
 // "coffee 4.50" / "spent 20 on lunch" / "5000 salary" → { amount, type, note }.
 // Purely client-side heuristic — no network, works offline.
@@ -9,9 +11,9 @@ export function parseNaturalLanguage(text) {
   if (!raw) return null;
 
   // Grab the first number that looks like money (optional decimals, thousands separators).
-  const amountMatch = raw.match(/(\d[\d,]*(?:\.\d{1,2})?)/);
+  const amountMatch = raw.match(/(\d(?:[\d.,]*\d)?)/);
   if (!amountMatch) return null;
-  const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
+  const amount = parseAmount(amountMatch[1]);
   if (!amount || amount <= 0) return null;
 
   const lower = raw.toLowerCase();

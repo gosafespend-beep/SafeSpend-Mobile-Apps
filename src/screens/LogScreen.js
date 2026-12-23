@@ -1,24 +1,30 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, ActivityIndicator, Alert, RefreshControl } from 'react-native';
+import { View, Text, Pressable, ScrollView, Alert, RefreshControl } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { Swipeable } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
-import { c, alpha, ff, num, R } from '../theme/tokens';
-import { Icon } from '../components';
+import { c, alpha, hsl, ff, num, R } from '../theme/tokens';
+import { Icon, MenuButton } from '../components';
+import ActionSheet from '../components/ActionSheet';
 import { money } from '../lib/format';
 import { supabase } from '../lib/supabase';
+import { mustSucceed } from '../lib/query';
+import { failureText } from '../lib/confirm';
+import { onFabScroll } from '../lib/fabScroll';
 import { useTransactions } from '../hooks/useTransactions';
 import { PeriodSelector } from '../components/PeriodSelector';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
+import { ScreenSkeleton } from '../components/Skeleton';
 import { useSettings } from '../contexts/SettingsContext';
-import { useFx } from '../contexts/FxContext';
+import { usePeriod } from '../contexts/PeriodContext';
+import { useEntitlement } from '../contexts/EntitlementContext';
 import { useToast } from '../contexts/ToastContext';
 import TransactionEditSheet from '../sheets/TransactionEditSheet';
 import { bumpRefresh } from '../contexts/RefreshContext';
 
-const CHIPS = ['All', 'Income', 'Expenses'];
-const ACTION_W = 68;
+const CHIPS = [['All', 'Everything'], ['Expenses', 'Money out'], ['Income', 'Money in']];
+const ACTION_W = 72;
 
 /** Swipe action button behind a row. */
 function RowAction({ icon, label, color, onPress }) {
@@ -29,19 +35,21 @@ function RowAction({ icon, label, color, onPress }) {
       accessibilityLabel={label}
       style={({ pressed }) => [{ width: ACTION_W, alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: pressed ? alpha(color, 0.85) : color }]}
     >
-      <Icon name={icon} size={17} color="#fff" stroke={2.2} />
-      <Text style={{ fontSize: 10, fontFamily: ff.med, color: '#fff' }}>{label}</Text>
+      <Icon name={icon} size={17} color={c('onPrimary')} stroke={2.2} />
+      <Text maxFontSizeMultiplier={1.2} style={{ fontSize: 13, fontFamily: ff.med, color: c('onPrimary') }}>{label}</Text>
     </Pressable>
   );
 }
 
 export default function LogScreen({ onOpenTxn, onSearch }) {
   const [filter, setFilter] = useState('All');
-  const { days, loading, error, reload, empty } = useTransactions(filter);
+  const { days, error, reload, loaded, empty } = useTransactions(filter);
+  const { mode, label: periodLabel, isCurrent } = usePeriod();
+  const { requireWrite } = useEntitlement();
   const { settings } = useSettings();
-  const { convert } = useFx();
   const { show } = useToast();
   const m = (n, sign) => money(n, { currency: settings.currency, sign });
+  const [menuTxn, setMenuTxn] = useState(null);
   const mt = (t) => money(t.amount, { currency: t.currency || settings.currency }); // per-row native currency
 
   const [editTxn, setEditTxn] = useState(null);
@@ -59,17 +67,12 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     const [prefix, rawId] = String(id).split(/-(.+)/);
     const table = prefix === 'e' ? 'expenses' : prefix === 'i' ? 'incomes' : null;
     if (!table || !rawId) return;
-    const { error: e } = await supabase.from(table).delete().eq('id', rawId);
-    if (!e) {
-      // The row was only hidden locally until now. Without a global signal the
-      // delete never reached the Dashboard, Reports or net worth — they kept
-      // counting a transaction the user had already removed.
-      bumpRefresh();
-    }
-    if (e) {
-      // Failed — resurface the row and tell the user.
+    try {
+      await mustSucceed(supabase.from(table).delete().eq('id', rawId));
+      bumpRefresh(); // the row was only hidden here until now
+    } catch (e) {
       setHiddenIds((prev) => { const n = new Set(prev); n.delete(id); return n; });
-      Alert.alert('Could not delete', e.message);
+      Alert.alert('Not deleted', failureText(e));
     }
   }, []);
 
@@ -88,7 +91,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     setHiddenIds((prev) => new Set(prev).add(t.id));
     const timer = setTimeout(() => commitDelete(t.id), 4000);
     pendingRef.current.set(t.id, { timer, txn: t });
-    show(`Deleted “${t.label}”`, {
+    show(`${t.label} deleted`, {
       icon: 'trash',
       action: 'Undo',
       onAction: () => {
@@ -101,7 +104,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
 
   const openEdit = (t) => {
     rowRefs.current.get(t.id)?.close();
-    setEditTxn(t);
+    requireWrite('edit_txn', () => setEditTxn(t));
   };
 
   // Flatten day groups into one list with sticky header rows; drop soft-deleted
@@ -112,14 +115,10 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     days.forEach((day) => {
       const visible = day.items.filter((t) => !hiddenIds.has(t.id));
       if (!visible.length) return;
-      // Day totals are rendered in the DISPLAY currency, so each row has to be
-      // converted out of its own account's currency first. Summing raw amounts
-      // printed a display-currency symbol over an unconverted figure — a Ksh
-      // 35,000 expense showed as "-$35,000.00", off by the whole FX rate.
+      // `shown` is already in the display currency.
       const total = visible.reduce(
         (acc, t) => {
-          const v = convert(t.amount, t.currency || settings.currency, settings.currency);
-          if (t.type === 'income') acc.in += v; else acc.out += v;
+          if (t.type === 'income') acc.in += t.shown; else acc.out += t.shown;
           return acc;
         },
         { in: 0, out: 0 }
@@ -131,22 +130,24 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
       });
     });
     return { items: out, stickyIndices: sticky };
-  }, [days, hiddenIds, convert, settings.currency]);
+  }, [days, hiddenIds]);
 
   const renderItem = ({ item }) => {
     if (item.kind === 'header') {
       return (
         <View style={{ backgroundColor: c('bg'), paddingHorizontal: 18, paddingTop: 14, paddingBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-          <Text style={{ fontSize: 11, fontFamily: ff.semi, letterSpacing: 0.8, textTransform: 'uppercase', color: c('fgMuted') }}>{item.label}</Text>
-          <Text style={[num(400), { fontSize: 11 }]}>
-            {item.total.in > 0 ? <Text style={{ color: c('income') }}>{`${m(item.total.in, true)} `}</Text> : null}
-            {item.total.out > 0 ? <Text style={{ color: c('expense') }}>{`-${m(item.total.out)}`}</Text> : null}
+          <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>{item.label}</Text>
+          <Text style={[num(500), { fontSize: 13, color: c('fgMuted') }]}>
+            {item.total.in > 0 ? <Text style={{ color: c('income') }}>{`${m(item.total.in, true)}  `}</Text> : null}
+            {item.total.out > 0 ? `-${m(item.total.out)}` : null}
           </Text>
         </View>
       );
     }
     const t = item.txn;
-    const iconColor = t.type === 'income' ? c('income') : c('expense');
+    const income = t.type === 'income';
+    const iconColor = t.color ? hsl(t.color) : income ? c('income') : c('fgMuted');
+    const subtitle = [t.cat !== t.label ? t.cat : null, t.time].filter(Boolean).join(' · ');
     return (
       <View style={{ marginHorizontal: 14 }}>
         <Swipeable
@@ -163,6 +164,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
         >
           <Pressable
             onPress={() => onOpenTxn && onOpenTxn(t)}
+            accessible={false}
             style={({ pressed }) => [
               {
                 flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, minHeight: 56,
@@ -179,12 +181,11 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
               <Icon name={t.icon} size={17} color={iconColor} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 14, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{t.label}</Text>
-              <Text style={{ fontSize: 12, color: c('fgMuted'), marginTop: 2 }}>{`${t.cat}${t.time ? ` · ${t.time}` : ''}`}</Text>
+              <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{t.label}</Text>
+              {subtitle ? <Text numberOfLines={1} style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{subtitle}</Text> : null}
             </View>
-            <Text style={[num(600), { fontSize: 14, color: iconColor }]}>
-              {`${t.type === 'income' ? '+' : '-'}${mt(t)}`}
-            </Text>
+            <Text style={[num(600), { fontSize: 15, color: income ? c('income') : c('fg') }]}>{`${income ? '+' : '-'}${mt(t)}`}</Text>
+            <MenuButton onPress={() => setMenuTxn(t)} label={`Options for ${t.label}`} />
           </Pressable>
         </Swipeable>
       </View>
@@ -199,27 +200,27 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
         <Pressable
           onPress={onSearch}
           accessibilityRole="button"
-          accessibilityLabel="Search transactions"
-          style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, paddingHorizontal: 14, backgroundColor: pressed ? c('surfaceHover') : c('input'), borderWidth: 1, borderColor: c('border'), borderRadius: R.input }]}
+          accessibilityLabel="Search all activity"
+          style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 46, paddingHorizontal: 14, backgroundColor: pressed ? c('surfaceHover') : c('input'), borderWidth: 1, borderColor: c('border'), borderRadius: R.input }]}
         >
           <Icon name="search" size={16} color={c('fgMuted')} />
-          <Text style={{ fontSize: 14, color: c('fgMuted') }}>Search transactions</Text>
+          <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted') }}>Search all activity</Text>
         </Pressable>
       </View>
       {/* Filter chips */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 12, gap: 6 }}>
-        {CHIPS.map((tLabel) => {
-          const active = filter === tLabel;
+        {CHIPS.map(([id, tLabel]) => {
+          const active = filter === id;
           return (
             <Pressable
-              key={tLabel}
-              onPress={() => { Haptics.selectionAsync().catch(() => {}); setFilter(tLabel); }}
+              key={id}
+              onPress={() => { Haptics.selectionAsync().catch(() => {}); setFilter(id); }}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               hitSlop={6}
-              style={{ paddingVertical: 6, paddingHorizontal: 14, borderRadius: 9999, backgroundColor: active ? c('primary') : c('surfaceSecondary'), borderWidth: 1, borderColor: active ? 'transparent' : c('border') }}
+              style={{ minHeight: 38, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 9999, backgroundColor: active ? c('primary') : c('surfaceSecondary'), borderWidth: 1, borderColor: active ? 'transparent' : c('border') }}
             >
-              <Text style={{ fontSize: 12, fontFamily: ff.med, color: active ? '#fff' : c('fg') }}>{tLabel}</Text>
+              <Text style={{ fontSize: 13, fontFamily: ff.med, color: active ? c('onPrimary') : c('fg') }}>{tLabel}</Text>
             </Pressable>
           );
         })}
@@ -228,20 +229,20 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
   );
 
   let body;
-  if (error && empty) {
-    body = <View>{ListHeader}<ErrorState onRetry={reload} /></View>;
-  } else if (loading && empty) {
-    body = <View>{ListHeader}<View style={{ padding: 40, alignItems: 'center' }}><ActivityIndicator color={c('primary')} /></View></View>;
-  } else if (empty) {
+  if (!loaded) {
+    body = <View>{ListHeader}{error ? <ErrorState onRetry={reload} /> : <View style={{ paddingHorizontal: 14 }}><ScreenSkeleton rows={5} hero={false} /></View>}</View>;
+  } else if (!items.length) {
+    const what = filter === 'Income' ? 'money in' : filter === 'Expenses' ? 'money out' : 'activity';
+    const where = mode === 'all' ? '' : isCurrent ? ' this month' : ` in ${periodLabel}`;
     body = (
-      <View>
+      <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c('primary')} colors={[c('primary')]} />}>
         {ListHeader}
         <EmptyState
-          icon="receipt"
-          title="No transactions yet"
-          message="Tap the + button below to log your first income or expense — it takes seconds."
+          mascot={filter === 'All' ? 'receipt' : undefined} icon="filter" compact={filter !== 'All'}
+          title={`No ${what}${where}`}
+          message={empty && (isCurrent || mode === 'all') ? 'Tap + when you spend or get paid. It takes a few seconds.' : filter !== 'All' && !empty ? 'Choose Everything to see the rest.' : 'Use the arrows above to look at another period.'}
         />
-      </View>
+      </ScrollView>
     );
   } else {
     body = (
@@ -253,6 +254,8 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
         estimatedItemSize={60}
         stickyHeaderIndices={stickyIndices}
         ListHeaderComponent={ListHeader}
+        onScroll={onFabScroll}
+        scrollEventThrottle={32}
         contentContainerStyle={{ paddingBottom: 96 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -268,7 +271,13 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
         open={!!editTxn}
         txn={editTxn}
         onClose={() => setEditTxn(null)}
-        onSaved={() => { setEditTxn(null); bumpRefresh(); }}
+      />
+      <ActionSheet
+        open={!!menuTxn} title={menuTxn?.label} subtitle={menuTxn ? mt(menuTxn) : undefined} onClose={() => setMenuTxn(null)}
+        options={menuTxn ? [
+          { label: 'Edit', icon: 'pencil', onPress: () => openEdit(menuTxn) },
+          { label: 'Delete', icon: 'trash', destructive: true, onPress: () => softDelete(menuTxn) },
+        ] : []}
       />
     </View>
   );

@@ -1,11 +1,10 @@
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from './supabase';
 import { toLocalISODate } from './date';
-import { computeBalances } from './balances';
-import { computeAvailableToSpend } from './available';
+import { queryAll } from './query';
+import { safeToSpendQueries, assembleSafeToSpend } from './safeToSpend';
 import { money } from './format';
-import { ensureNotificationPermission } from './notifications';
+import { hasNotificationPermission } from './notifications';
 import { merchantKey } from './merchantRules';
 
 // Turns the intelligence the app already computes into things the user actually
@@ -26,51 +25,13 @@ export async function checkProactiveAlerts(userId, { currency = 'USD', convert =
     const y = now.getFullYear(); const mo = now.getMonth();
     const monthKey = `${y}-${String(mo + 1).padStart(2, '0')}`;
     const todayISO = toLocalISODate(now);
-    const trailingStart = toLocalISODate(new Date(y, mo, now.getDate() - 90));
     const curMonthStart = toLocalISODate(new Date(y, mo, 1));
     const subSince = toLocalISODate(new Date(y, mo - 4, 1));
 
-    const [accRes, allExpRes, allIncRes, allXferRes, trailRes, billsRes, statusRes, goalsRes, recurRes] = await Promise.all([
-      supabase.from('accounts').select('id, initial_balance, type, is_active, currency').eq('user_id', userId),
-      supabase.from('expenses').select('account_id, amount').eq('user_id', userId),
-      supabase.from('incomes').select('account_id, amount').eq('user_id', userId),
-      supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', userId),
-      supabase.from('expenses').select('amount, category, note, date, account_id, created_at').eq('user_id', userId).gte('date', trailingStart).order('date', { ascending: true }),
-      supabase.from('bills').select('id, name, amount, currency, due_day, is_active').eq('user_id', userId),
-      supabase.from('bill_statuses').select('bill_id, is_paid').eq('user_id', userId).eq('month', mo).eq('year', y),
-      supabase.from('savings_goals').select('target_amount, current_amount, currency, deadline').eq('user_id', userId),
-      supabase.from('recurring_transactions').select('type, amount, next_due, is_active, account_id').eq('user_id', userId),
-    ]);
-
-    const accounts = accRes.data || [];
-    const acctCur = {}; accounts.forEach((a) => { acctCur[a.id] = a.currency; });
-    const cvt = (amt, accId) => convert(Number(amt || 0), acctCur[accId] || currency, currency);
+    if (!(await hasNotificationPermission())) return 0;
+    const results = await queryAll(safeToSpendQueries(userId, now));
+    const { available, trail, acctCvt: cvt } = assembleSafeToSpend(results, { convert, currency, now });
     const fmt = (n) => money(n, { currency, cents: false });
-
-    const bal = computeBalances(accounts, allExpRes.data || [], allIncRes.data || [], allXferRes.data || [], { convert, displayCurrency: currency });
-    const trail = trailRes.data || [];
-    const trailTotal = trail.reduce((s, e) => s + cvt(e.amount, e.account_id), 0);
-    const avgDailySpend = trailTotal / 90;
-
-    // Bills/goals are per-row denominated and recurring amounts are account-native;
-    // convert each into the display currency before the maths (same as the dashboard).
-    const toDisplay = (amount, cur) => convert(Number(amount || 0), cur || currency, currency);
-    const available = computeAvailableToSpend({
-      liquidBalance: bal.liquidAssets,
-      bills: (billsRes.data || []).map((b) => ({ ...b, amount: toDisplay(b.amount, b.currency) })),
-      billStatuses: statusRes.data || [],
-      goals: (goalsRes.data || []).map((g) => ({
-        ...g,
-        target_amount: toDisplay(g.target_amount, g.currency),
-        current_amount: toDisplay(g.current_amount, g.currency),
-      })),
-      recurring: (recurRes.data || []).map((r) => ({ ...r, amount: cvt(r.amount, r.account_id) })),
-      avgDailySpend,
-      now,
-    });
-
-    const granted = await ensureNotificationPermission();
-    if (!granted) return 0;
 
     const raw = await AsyncStorage.getItem(STATE_KEY);
     let state = raw ? JSON.parse(raw) : {};
@@ -85,9 +46,9 @@ export async function checkProactiveAlerts(userId, { currency = 'USD', convert =
     // 1. Predicted month-end shortfall (once per month).
     if (!state.shortfall && (available.status === 'danger' || available.onPaceToOverspend)) {
       const body = available.status === 'danger'
-        ? `Your safe-to-spend is ${fmt(available.availableToSpend)} — not enough for this month's obligations.`
-        : `At your usual pace you'll run short before month-end. About ${fmt(available.dailySafe)}/day keeps you safe.`;
-      await fire('shortfall', 'Heads up on your budget', body, { screen: 'home' });
+        ? `Bills and other commitments this month are ${fmt(Math.abs(available.availableToSpend))} more than you have. Tap to see what’s in it.`
+        : `At your usual pace you’ll run short before the month ends. About ${fmt(available.dailySafe)} a day keeps you on track.`;
+      await fire('shortfall', available.status === 'danger' ? 'You may be short this month' : 'Spending a little fast', body, { screen: 'home' });
       state.shortfall = true; fired += 1;
     }
 
@@ -105,8 +66,8 @@ export async function checkProactiveAlerts(userId, { currency = 'USD', convert =
       const avg = byCat[k] / n;
       const amt = cvt(e.amount, e.account_id);
       const sig = `${e.created_at || e.date}:${Math.round(amt)}`;
-      if (amt >= avg * 2.5 && amt >= avg + 20 && !state.anomalies[sig]) {
-        await fire('anomaly', 'Unusual charge spotted', `${fmt(amt)} on ${e.note || k} is well above your usual ${k} spend.`, { screen: 'log' });
+      if (amt >= avg * 2.5 && !state.anomalies[sig]) {
+        await fire('anomaly', 'Bigger than usual', `${fmt(amt)} on ${e.note || k} is well above your usual ${k} spend.`, { screen: 'log' });
         state.anomalies[sig] = true; fired += 1;
         if (fired >= 3) break; // don't flood on a busy day
       }
@@ -132,7 +93,7 @@ export async function checkProactiveAlerts(userId, { currency = 'USD', convert =
       newlyKnown.push(k);
       if (!known.has(k) && state.knownSubs.length > 0 && fired < 4) {
         // Only alert once we have a baseline of known subs (avoid a first-run flood).
-        fire('sub', 'New recurring charge', `Looks like ${txns[txns.length - 1].label} (~${fmt(med)}/mo) is a subscription. Track it?`, { screen: 'subscriptions' });
+        fire('sub', 'Possible subscription', `Looks like ${txns[txns.length - 1].label} (~${fmt(med)}/mo) repeats every month. Track it?`, { screen: 'subscriptions' });
         fired += 1;
       }
     });

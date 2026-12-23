@@ -1,3 +1,5 @@
+import { parseAmount } from './amount';
+
 // Transaction-message parser — turns a bank / mobile-money SMS into a draft
 // transaction. Heuristic and config-extensible: it recognises M-Pesa (Kenya +
 // East Africa), generic mobile-money, and generic bank debit/credit alerts, and
@@ -14,7 +16,7 @@ const CURRENCY_TOKENS = [
 ];
 
 // Amount preceded by a currency token, e.g. "Ksh1,500.00", "INR 2,000", "$45.20".
-const AMOUNT_RE = /(ksh|kes|tsh|tzs|ush|ugx|ngn|₦|zar|ghs|₵|inr|rs\.?|₹|php|₱|aed|gbp|£|eur|€|usd|\$)\s?([\d,]+(?:\.\d{1,2})?)/i;
+const AMOUNT_RE = /(ksh|kes|tsh|tzs|ush|ugx|ngn|₦|zar|ghs|₵|inr|rs\.?|₹|php|₱|aed|gbp|£|eur|€|usd|\$)\s?(\d(?:[\d.,]*\d)?)/i;
 
 const INCOME_HINTS = /\b(received|credited|credit|deposit(?:ed)?|refund(?:ed)?|reversal|salary)\b/i;
 const EXPENSE_HINTS = /\b(sent to|paid to|paid|payment|withdraw(?:n|al)?|bought|debited|debit|purchase|spent|transferred to)\b/i;
@@ -44,7 +46,7 @@ export function parseTransactionSms(text, { defaultCurrency = 'USD' } = {}) {
 
   const amountMatch = raw.match(AMOUNT_RE);
   if (!amountMatch) return null;
-  const amount = parseFloat(amountMatch[2].replace(/,/g, ''));
+  const amount = parseAmount(amountMatch[2]);
   if (!amount || amount <= 0) return null;
   const currency = detectCurrency(amountMatch[1]) || defaultCurrency;
 
@@ -64,7 +66,7 @@ export function parseTransactionSms(text, { defaultCurrency = 'USD' } = {}) {
 
   // Balance after (optional).
   const balMatch = raw.match(/balance(?:\s+is)?\s*(?:[A-Za-z.$₦₹£€₱₵]{0,5})?\s?([\d,]+(?:\.\d{1,2})?)/i);
-  const balance = balMatch ? parseFloat(balMatch[1].replace(/,/g, '')) : null;
+  const balance = balMatch ? parseAmount(balMatch[1]) : null;
 
   // Reference (M-Pesa code at the start, or an explicit Ref/Txn id — word-bounded
   // so it doesn't match the "id" inside words like "paid").

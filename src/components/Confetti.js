@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Animated, useWindowDimensions, Easing } from 'react-native';
 import { c } from '../theme/tokens';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 /**
  * One-shot confetti burst. Bump `trigger` (e.g. a counter) to fire it — a
@@ -10,9 +11,10 @@ import { c } from '../theme/tokens';
 export default function Confetti({ trigger }) {
   const { width, height } = useWindowDimensions();
   const [pieces, setPieces] = useState([]);
+  const reduced = useReducedMotion();
 
   useEffect(() => {
-    if (!trigger) return;
+    if (!trigger || reduced) return; // the toast and haptic still mark the win
     // Evaluated per-burst (not a module-level const) so a live theme switch
     // (light/dark) is reflected the next time confetti fires.
     const COLORS = [c('primary'), c('income'), c('savings'), c('warning'), '#a78bfa', '#60a5fa'];

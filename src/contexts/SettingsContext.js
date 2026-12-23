@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 import { setDefaultCents, setHideBalances as applyHideBalances } from '../lib/format';
+import { setDateFormat, setWeekStart } from '../lib/date';
 import { applyThemeMode } from '../theme/tokens';
 
 // 'system' resolves to the device color scheme; anything else is taken literally.
@@ -16,23 +17,14 @@ const SettingsContext = createContext(undefined);
 
 const DEFAULTS = {
   currency: 'USD', dateFormat: 'MM/DD/YYYY', theme: 'dark', showCents: true,
-  startOfWeek: 'sunday', budgetStartMonth: 0, budgetStartYear: new Date().getFullYear(),
+  startOfWeek: 'sunday',
   hideBalances: false, budgetRollover: false,
 };
 const SHOW_CENTS_KEY = 'pref_show_cents';
 const START_OF_WEEK_KEY = 'pref_start_of_week';
 const HIDE_BALANCES_KEY = 'pref_hide_balances';
 const BUDGET_ROLLOVER_KEY = 'pref_budget_rollover';
-
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-// "January 2026 – December 2026" style label for the 12-month budget cycle.
-export function budgetPeriodLabel(month, year) {
-  const startM = MONTHS[month] || MONTHS[0];
-  const endMonthIdx = (month + 11) % 12;
-  const endYear = month === 0 ? year : year + 1;
-  return `${startM} ${year} – ${MONTHS[endMonthIdx]} ${endYear}`;
-}
+const savedKeyFor = (userId) => `settings:${userId}`;
 
 // Mirror of the web app's convention: a user_settings row existing == onboarded.
 export function SettingsProvider({ children }) {
@@ -40,12 +32,15 @@ export function SettingsProvider({ children }) {
   const [settings, setSettings] = useState(DEFAULTS);
   const [isOnboardingComplete, setOnboarded] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [themeVersion, setThemeVersion] = useState(0); // bump forces a themed re-render
 
   const apply = useCallback((s) => {
     setSettings(s);
     setDefaultCents(s.showCents);
     applyHideBalances(s.hideBalances);
+    setDateFormat(s.dateFormat);
+    setWeekStart(s.startOfWeek);
     applyThemeMode(resolveTheme(s.theme));
     setThemeVersion((v) => v + 1);
   }, []);
@@ -61,61 +56,87 @@ export function SettingsProvider({ children }) {
     return () => sub.remove();
   }, [settings.theme]);
 
+  /*
+   * A settings row existing is what "finished setup" means, so a FAILED read
+   * must never be mistaken for a missing row: that sent existing users back
+   * through onboarding whenever they opened the app without a connection.
+   *
+   * The last good row is kept on the device per user. It opens the app at once,
+   * online or not, and the server copy then corrects it. With no saved copy and
+   * no connection we say so (`loadFailed`) instead of guessing.
+   */
   const reload = useCallback(async () => {
+    setLoadFailed(false);
     if (!user) { apply(DEFAULTS); setOnboarded(false); setLoading(false); return; }
-    setLoading(true);
-    const [{ data }, storedCents, storedSow, storedHide, storedRollover] = await Promise.all([
-      supabase.from('user_settings').select('currency, date_format, theme, budget_start_month, budget_start_year').eq('user_id', user.id).maybeSingle(),
-      AsyncStorage.getItem(SHOW_CENTS_KEY),
-      AsyncStorage.getItem(START_OF_WEEK_KEY),
-      AsyncStorage.getItem(HIDE_BALANCES_KEY),
-      AsyncStorage.getItem(BUDGET_ROLLOVER_KEY),
-    ]);
-    const showCents = storedCents == null ? true : storedCents === 'true';
-    const startOfWeek = storedSow === 'monday' ? 'monday' : 'sunday';
-    const hideBalances = storedHide === 'true';
-    const budgetRollover = storedRollover === 'true';
+    const uid = user.id;
+    const [storedCents, storedSow, storedHide, storedRollover, savedRaw] = await Promise.all(
+      [SHOW_CENTS_KEY, START_OF_WEEK_KEY, HIDE_BALANCES_KEY, BUDGET_ROLLOVER_KEY, savedKeyFor(uid)]
+        .map((k) => AsyncStorage.getItem(k).catch(() => null)),
+    );
+    const local = {
+      showCents: storedCents == null ? true : storedCents === 'true',
+      startOfWeek: storedSow === 'monday' ? 'monday' : 'sunday',
+      hideBalances: storedHide === 'true',
+      budgetRollover: storedRollover === 'true',
+    };
+    const fromRow = (row) => ({
+      ...DEFAULTS, ...local,
+      currency: row.currency || 'USD',
+      dateFormat: row.date_format || 'MM/DD/YYYY',
+      theme: row.theme || 'dark',
+    });
+    let saved = null;
+    try { saved = savedRaw ? JSON.parse(savedRaw) : null; } catch { saved = null; }
+    if (saved) { apply(fromRow(saved)); setOnboarded(true); setLoading(false); }
+
+    const { data, error } = await supabase.from('user_settings').select('currency, date_format, theme').eq('user_id', uid).maybeSingle();
+    if (error) {
+      if (!saved) { apply({ ...DEFAULTS, ...local }); setLoadFailed(true); }
+      setLoading(false);
+      return;
+    }
     if (data) {
-      apply({
-        currency: data.currency || 'USD', dateFormat: data.date_format || 'MM/DD/YYYY', theme: data.theme || 'dark',
-        showCents, startOfWeek, hideBalances, budgetRollover,
-        budgetStartMonth: data.budget_start_month ?? 0,
-        budgetStartYear: data.budget_start_year ?? new Date().getFullYear(),
-      });
+      apply(fromRow(data));
       setOnboarded(true);
+      AsyncStorage.setItem(savedKeyFor(uid), JSON.stringify(data)).catch(() => {});
     } else {
-      apply({ ...DEFAULTS, showCents, startOfWeek, hideBalances, budgetRollover });
+      apply({ ...DEFAULTS, ...local });
       setOnboarded(false);
+      AsyncStorage.removeItem(savedKeyFor(uid)).catch(() => {});
     }
     setLoading(false);
-  }, [user, apply]);
+  }, [user?.id, apply]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { reload(); }, [reload]);
+  // A different person signing in must wait for their own settings.
+  useEffect(() => { setLoading(true); reload(); }, [reload]);
 
   const completeOnboarding = useCallback(async (currency = 'USD') => {
     if (!user) return { error: new Error('Not signed in') };
     const { error } = await supabase.from('user_settings').upsert({ user_id: user.id, currency }, { onConflict: 'user_id' });
-    if (!error) { setSettings((s) => ({ ...s, currency })); setOnboarded(true); }
+    if (!error) {
+      setSettings((s) => ({ ...s, currency }));
+      setOnboarded(true);
+      AsyncStorage.setItem(savedKeyFor(user.id), JSON.stringify({ currency })).catch(() => {});
+    }
     return { error };
   }, [user]);
 
-  // Persist a DB-backed preference (currency / date_format / theme).
+  // Persist a DB-backed preference (currency / date_format / theme). Shown at
+  // once, and put back if the server did not take it, so a row never claims a
+  // setting that will be gone next time.
   const updateSetting = useCallback(async (patch) => {
     if (!user) return { error: new Error('Not signed in') };
-    setSettings((s) => { const next = { ...s, ...patch }; setDefaultCents(next.showCents); return next; });
-    if (patch.theme != null) { applyThemeMode(resolveTheme(patch.theme)); setThemeVersion((v) => v + 1); }
-    const dbPatch = {};
-    if (patch.currency != null) dbPatch.currency = patch.currency;
-    if (patch.dateFormat != null) dbPatch.date_format = patch.dateFormat;
-    if (patch.theme != null) dbPatch.theme = patch.theme;
-    if (patch.budgetStartMonth != null) dbPatch.budget_start_month = patch.budgetStartMonth;
-    if (patch.budgetStartYear != null) dbPatch.budget_start_year = patch.budgetStartYear;
-    if (Object.keys(dbPatch).length) {
-      const { error } = await supabase.from('user_settings').upsert({ user_id: user.id, ...dbPatch }, { onConflict: 'user_id' });
-      return { error };
-    }
-    return { error: null };
-  }, [user]);
+    const before = settings;
+    const next = { ...settings, ...patch };
+    apply(next);
+    const { error } = await supabase.from('user_settings').upsert(
+      { user_id: user.id, currency: next.currency, date_format: next.dateFormat, theme: next.theme },
+      { onConflict: 'user_id' },
+    );
+    if (error) apply(before);
+    else AsyncStorage.setItem(savedKeyFor(user.id), JSON.stringify({ currency: next.currency, date_format: next.dateFormat, theme: next.theme })).catch(() => {});
+    return { error };
+  }, [user, settings, apply]);
 
   const setShowCents = useCallback(async (v) => {
     setSettings((s) => ({ ...s, showCents: v }));
@@ -126,6 +147,8 @@ export function SettingsProvider({ children }) {
   // Start of week is a client-only preference (no DB column), mirroring the web app.
   const setStartOfWeek = useCallback(async (v) => {
     setSettings((s) => ({ ...s, startOfWeek: v }));
+    setWeekStart(v);
+    setThemeVersion((x) => x + 1); // calendars read it at render
     await AsyncStorage.setItem(START_OF_WEEK_KEY, v);
   }, []);
 
@@ -145,7 +168,7 @@ export function SettingsProvider({ children }) {
   }, []);
 
   return (
-    <SettingsContext.Provider value={{ settings, loading, isOnboardingComplete, completeOnboarding, updateSetting, setShowCents, setStartOfWeek, setHideBalances, setBudgetRollover, reload, themeVersion }}>
+    <SettingsContext.Provider value={{ settings, loading, loadFailed, isOnboardingComplete, completeOnboarding, updateSetting, setShowCents, setStartOfWeek, setHideBalances, setBudgetRollover, reload, themeVersion }}>
       {children}
     </SettingsContext.Provider>
   );

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useRef, useCallback } from 'react';
-import { View, Text, Pressable, Animated } from 'react-native';
+import { View, Text, Pressable, Animated, AccessibilityInfo } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { c, ff, shadow } from '../theme/tokens';
@@ -30,10 +30,13 @@ export function ToastProvider({ children }) {
   const show = useCallback((message, { icon = 'check', action, onAction, duration = 2600 } = {}) => {
     clearTimeout(hideTimer.current);
     setToast({ message, icon, action, onAction });
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    // Something half-saved should not feel like a success.
+    const kind = icon === 'alertTriangle' ? 'Warning' : 'Success';
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType[kind]).catch(() => {});
+    AccessibilityInfo.announceForAccessibility(message);
     Animated.spring(anim, { toValue: 1, useNativeDriver: true, speed: 18, bounciness: 6 }).start();
     // Undo toasts linger a little longer so the action is actually reachable.
-    hideTimer.current = setTimeout(hide, action ? Math.max(duration, 4000) : duration);
+    hideTimer.current = setTimeout(hide, action ? Math.max(duration, 6000) : Math.max(duration, message.length * 70));
   }, [anim, hide]);
 
   const runAction = () => {
@@ -41,6 +44,8 @@ export function ToastProvider({ children }) {
     hide();
     if (fn) fn();
   };
+
+  const tone = toast?.icon === 'alertTriangle' ? 'warning' : 'income';
 
   return (
     <ToastContext.Provider value={{ show }}>
@@ -55,13 +60,13 @@ export function ToastProvider({ children }) {
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 13, backgroundColor: c('surfaceElevated'), borderWidth: 1, borderColor: c('border'), ...shadow(3) }}>
-            <View style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: c('income', 0.16), alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={toast.icon} size={14} color={c('income')} stroke={2.4} />
+            <View style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: c(tone, 0.16), alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name={toast.icon} size={14} color={c(tone)} stroke={2.4} />
             </View>
-            <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.med, color: c('fg') }} numberOfLines={2}>{toast.message}</Text>
+            <Text style={{ flex: 1, fontSize: 15, lineHeight: 20, fontFamily: ff.med, color: c('fg') }} numberOfLines={4}>{toast.message}</Text>
             {toast.action ? (
-              <Pressable onPress={runAction} hitSlop={10} accessibilityRole="button" accessibilityLabel={toast.action}>
-                <Text style={{ fontSize: 13, fontFamily: ff.semi, color: c('primary') }}>{toast.action}</Text>
+              <Pressable onPress={runAction} hitSlop={14} accessibilityRole="button" accessibilityLabel={toast.action}>
+                <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('primary') }}>{toast.action}</Text>
               </Pressable>
             ) : null}
           </View>

@@ -261,7 +261,7 @@ describe('computeHealthScore', () => {
     const s = computeHealthScore({ liquidAssets: 50000, avgMonthlyExpense: 0, monthsOfHistory: 1 });
     const runway = s.factors.find((f) => f.key === 'runway');
     expect(runway.score).toBeNull();
-    expect(runway.detail).toMatch(/not enough/i);
+    expect(runway.detail).toMatch(/first full month/i);
   });
 
   test('no income history leaves savings rate unknown instead of 0%', () => {

@@ -10,12 +10,12 @@ import { deviceRegion, guessCurrency } from './locale';
 // actually shipped today; `sms`/`aggregator` are declared so the UI can show
 // "coming soon" and the roadmap is visible in the product.
 export const CAPTURE_METHODS = {
-  import_message: { id: 'import_message', label: 'Import from a message', icon: 'messageCircle', status: 'available', blurb: 'Paste a bank / M-Pesa transaction text — we auto-fill it.' },
-  manual: { id: 'manual', label: 'Add manually', icon: 'plus', status: 'available', blurb: 'Type it in, or use quick-add.' },
-  receipt: { id: 'receipt', label: 'Scan receipts', icon: 'camera', status: 'available', blurb: 'Snap a receipt — AI fills in the details.' },
-  sms: { id: 'sms', label: 'Auto-read SMS', icon: 'messageCircle', status: 'coming_soon', blurb: 'Capture bank / mobile-money texts fully automatically.' },
-  aggregator: { id: 'aggregator', label: 'Connect your bank', icon: 'landmark', status: 'coming_soon', blurb: 'Securely link your bank to import transactions.' },
-  email: { id: 'email', label: 'Email receipts', icon: 'mail', status: 'coming_soon', blurb: 'Forward order confirmations to auto-log them.' },
+  import_message: { id: 'import_message', label: 'Paste a bank message', icon: 'messageCircle', status: 'available', blurb: 'Copy a payment text and SafeSpend fills in the details.' },
+  manual: { id: 'manual', label: 'Add manually', icon: 'plus', status: 'available', blurb: 'Tap + and type the amount.' },
+  receipt: { id: 'receipt', label: 'Scan receipts', icon: 'camera', status: 'available', blurb: 'Take a photo and the details are read for you.' },
+  sms: { id: 'sms', label: 'Read payment texts by itself', icon: 'messageCircle', status: 'coming_soon', blurb: 'Not available yet.' },
+  aggregator: { id: 'aggregator', label: 'Connect your bank', icon: 'landmark', status: 'coming_soon', blurb: 'Not available yet.' },
+  email: { id: 'email', label: 'Email receipts', icon: 'mail', status: 'coming_soon', blurb: 'Not available yet.' },
 };
 
 // Per-region config. `capture` is ordered by what to lead with in that market.

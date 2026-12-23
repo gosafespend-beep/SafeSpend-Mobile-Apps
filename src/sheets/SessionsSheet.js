@@ -1,68 +1,43 @@
 import React from 'react';
-import { View, Text, Pressable, Modal, ScrollView, ActivityIndicator, Alert } from 'react-native';
-import { c, ff, shadow } from '../theme/tokens';
-import { Icon, Badge } from '../components';
+import { View, Text, ActivityIndicator, Alert } from 'react-native';
+import { c, ff } from '../theme/tokens';
+import { Icon, Badge, LinkButton } from '../components';
+import { ErrorState } from '../components/ErrorState';
+import { FormSheet } from '../components/FormSheet';
 import { useSessions } from '../hooks/useSessions';
 
-function deviceIcon(type) {
-  const t = String(type || '').toLowerCase();
-  if (t.includes('mobile')) return 'wallet';
-  if (t.includes('tablet')) return 'scale';
-  return 'home';
-}
-
-/** Active devices/sessions with the ability to sign each one out remotely. */
-export default function SessionsSheet({ open, onClose }) {
+/** Where the account is signed in, with a way to end each one from here. */
+export default function SessionsSheet({ open, onClose, bottomInset = 0 }) {
   const { sessions, loading, error, reload, revoke } = useSessions(open);
 
   const confirmRevoke = (s) =>
-    Alert.alert('Sign out this device?', s.device, [
+    Alert.alert('Sign out there?', s.device, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign out', style: 'destructive', onPress: async () => {
         const res = await revoke(s.id);
-        if (!res.ok) Alert.alert('Could not revoke', res.error || 'Try again later.');
+        if (!res.ok) Alert.alert('Still signed in there', 'That didn’t work. Please try again.');
       } },
     ]);
 
   return (
-    <Modal visible={open} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
-      <View style={{ flex: 1, backgroundColor: c('bg') }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingTop: 18, paddingBottom: 12 }}>
-          <Text style={{ fontSize: 20, fontFamily: ff.bold, color: c('fg') }}>Active sessions</Text>
-          <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close" style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c('surfaceSecondary'), alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="x" size={18} color={c('fgMuted')} />
-          </Pressable>
-        </View>
-        {loading ? (
-          <View style={{ padding: 40, alignItems: 'center' }}><ActivityIndicator color={c('primary')} /></View>
-        ) : error ? (
-          <View style={{ padding: 30, alignItems: 'center', gap: 10 }}>
-            <Text style={{ fontSize: 13, color: c('fgMuted'), textAlign: 'center' }}>{error}</Text>
-            <Pressable onPress={reload}><Text style={{ color: c('primary'), fontFamily: ff.med }}>Retry</Text></Pressable>
-          </View>
-        ) : (
-          <ScrollView contentContainerStyle={{ padding: 14, gap: 10 }}>
-            {sessions.map((s) => (
-              <View key={s.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, padding: 14, ...shadow(1) }}>
-                <View style={{ width: 40, height: 40, borderRadius: 11, backgroundColor: c('primary', 0.15), alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name={deviceIcon(s.device_type)} size={18} color={c('primary')} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text style={{ fontSize: 13, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{s.device}</Text>
-                    {s.is_current ? <Badge variant="income">This device</Badge> : null}
+    <FormSheet free open={open} onClose={onClose} title="Where you’re signed in" bottomInset={bottomInset}>
+      {loading ? <View style={{ padding: 40, alignItems: 'center' }}><ActivityIndicator color={c('primary')} /></View>
+        : error ? <ErrorState onRetry={reload} />
+          : !sessions.length ? <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', padding: 20 }}>Only on this phone.</Text>
+            : (
+              <View>
+                {sessions.map((s, i) => (
+                  <View key={s.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c('border') }}>
+                    <Icon name="smartphone" size={20} color={c('fgMuted')} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={2}>{s.device}</Text>
+                      {s.ip ? <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{s.ip}</Text> : null}
+                    </View>
+                    {s.is_current ? <Badge variant="income">This phone</Badge> : <LinkButton tone={c('expense')} label={`Sign out ${s.device}`} onPress={() => confirmRevoke(s)}>Sign out</LinkButton>}
                   </View>
-                  <Text style={{ fontSize: 11, color: c('fgMuted'), marginTop: 2 }}>{s.ip}</Text>
-                </View>
-                {!s.is_current ? (
-                  <Pressable onPress={() => confirmRevoke(s)} hitSlop={6}><Text style={{ fontSize: 12, color: c('expense'), fontFamily: ff.med }}>Sign out</Text></Pressable>
-                ) : null}
+                ))}
               </View>
-            ))}
-            {sessions.length === 0 ? <Text style={{ fontSize: 13, color: c('fgMuted'), textAlign: 'center', padding: 20 }}>No other active sessions.</Text> : null}
-          </ScrollView>
-        )}
-      </View>
-    </Modal>
+            )}
+    </FormSheet>
   );
 }

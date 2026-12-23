@@ -1,11 +1,14 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Animated } from 'react-native';
 import { c, R as radius } from '../theme/tokens';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 /** A single pulsing placeholder block. */
 export function Skeleton({ width = '100%', height = 16, style, br = 8 }) {
   const opacity = useRef(new Animated.Value(0.4)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    if (reduced) { opacity.setValue(0.7); return undefined; }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
@@ -14,7 +17,7 @@ export function Skeleton({ width = '100%', height = 16, style, br = 8 }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [opacity]);
+  }, [opacity, reduced]);
   return <Animated.View style={[{ width, height, borderRadius: br, backgroundColor: c('surfaceSecondary'), opacity }, style]} />;
 }
 
@@ -29,14 +32,10 @@ function CardBlock({ height = 90 }) {
 }
 
 /** Full-screen loading placeholder for the main data screens. */
-export function ScreenSkeleton({ rows = 3 }) {
+export function ScreenSkeleton({ rows = 3, hero = true }) {
   return (
-    <View style={{ padding: 14, gap: 12 }}>
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <View style={{ flex: 1 }}><CardBlock height={86} /></View>
-        <View style={{ flex: 1 }}><CardBlock height={86} /></View>
-      </View>
-      <CardBlock height={120} />
+    <View accessible accessibilityLabel="Loading" accessibilityRole="progressbar" style={{ padding: 14, gap: 12 }}>
+      {hero ? <CardBlock height={150} /> : null}
       <View style={{ gap: 10 }}>
         {Array.from({ length: rows }).map((_, i) => (
           <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: radius.lg }}>

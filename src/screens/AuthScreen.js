@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, Image, ScrollView, Linking, Platform } from 'react-native';
+import { View, Text, Image, ScrollView, Linking, Platform, KeyboardAvoidingView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import * as AppleAuthentication from 'expo-apple-authentication';
-import { c, ff, glow, currentThemeMode } from '../theme/tokens';
-import { Input, Button, Icon } from '../components';
+import { c, ff, currentThemeMode } from '../theme/tokens';
+import { Input, Button, Icon, LinkButton } from '../components';
+import { Segmented } from '../components/Segmented';
+import { MIN_PASSWORD, passwordStrength, authErrorText } from '../lib/authText';
 import { useAuth } from '../contexts/AuthContext';
 import { track } from '../lib/analytics';
 
-const logo = require('../../assets/logo-shield.png');
+const logo = require('../../assets/gosafespend-icon-transparent.png');
 const TERMS_URL = 'https://gosafespend.com/terms-of-service';
 const PRIVACY_URL = 'https://gosafespend.com/privacy-policy';
 
@@ -24,37 +26,6 @@ function GoogleMark() {
   );
 }
 
-const MIN_PASSWORD = 8;
-
-/** Rough, honest strength read — length first, then variety. */
-function passwordStrength(pw) {
-  if (!pw) return { score: 0, label: '', tone: null };
-  let score = 0;
-  if (pw.length >= MIN_PASSWORD) score += 1;
-  if (pw.length >= 12) score += 1;
-  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score += 1;
-  if (/\d/.test(pw)) score += 1;
-  if (/[^A-Za-z0-9]/.test(pw)) score += 1;
-  if (pw.length < MIN_PASSWORD) return { score: 1, label: `At least ${MIN_PASSWORD} characters`, tone: 'expense' };
-  if (score <= 2) return { score: 2, label: 'Weak', tone: 'expense' };
-  if (score === 3) return { score: 3, label: 'Fair', tone: 'warning' };
-  if (score === 4) return { score: 4, label: 'Good', tone: 'income' };
-  return { score: 5, label: 'Strong', tone: 'income' };
-}
-
-// Supabase surfaces developer-facing strings; these are the ones users actually
-// hit. Anything unmapped falls through unchanged rather than being swallowed.
-function friendlyError(msg = '') {
-  const m = String(msg).toLowerCase();
-  if (m.includes('invalid login credentials')) return 'That email or password doesn’t match an account.';
-  if (m.includes('email not confirmed')) return 'Please confirm your email first — check your inbox for the link.';
-  if (m.includes('user already registered') || m.includes('already been registered')) return 'An account with this email already exists. Try signing in instead.';
-  if (m.includes('password should be at least')) return `Please use at least ${MIN_PASSWORD} characters.`;
-  if (m.includes('unable to validate email') || m.includes('invalid format')) return 'That email address doesn’t look right.';
-  if (m.includes('rate limit') || m.includes('too many requests')) return 'Too many attempts — please wait a moment and try again.';
-  if (m.includes('network') || m.includes('fetch')) return 'Can’t reach the server. Check your connection and try again.';
-  return msg;
-}
 
 export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBackToWelcome }) {
   const insets = useSafeAreaInsets();
@@ -68,23 +39,25 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
   const [notice, setNotice] = useState('');
 
   const strength = passwordStrength(password);
+  const signup = mode === 'signup';
+  const switchMode = (next) => { setMode(next); setError(''); setNotice(''); };
 
   const handleEmail = async () => {
     setError(''); setNotice('');
     if (!email.trim() || !password) {
-      setError('Email and password are required.');
+      setError('Enter your email and password.');
       return;
     }
     // Enforced on sign-up only — existing accounts may predate this minimum and
     // must still be able to sign in.
     if (mode === 'signup' && password.length < MIN_PASSWORD) {
-      setError(`Please use a password of at least ${MIN_PASSWORD} characters.`);
+      setError(`Use at least ${MIN_PASSWORD} characters for your password.`);
       return;
     }
     setBusy(true);
     if (mode === 'signin') {
       const { error } = await signIn(email.trim(), password);
-      if (error) setError(friendlyError(error.message));
+      if (error) setError(authErrorText(error));
       else track('signin', { method: 'email' });
       // success: RootNavigator's session gate advances automatically.
     } else {
@@ -92,12 +65,12 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
       // first token is the given name, the rest (if any) the family name.
       const parts = fullName.trim().split(/\s+/).filter(Boolean);
       const { error } = await signUp(email.trim(), password, parts[0] || '', parts.slice(1).join(' '));
-      if (error) setError(friendlyError(error.message));
+      if (error) setError(authErrorText(error));
       else {
         track('signup', { method: 'email' });
         // Inline, not an Alert: if email confirmation is required there's no session
         // yet, so the user stays on this screen and needs the message to persist.
-        setNotice('Check your inbox — we sent a link to confirm your email.');
+        setNotice('We sent you an email. Open the link in it to finish, then sign in.');
       }
     }
     setBusy(false);
@@ -107,7 +80,7 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
     setError(''); setNotice('');
     setBusy(true);
     const { error } = await signInWithGoogle();
-    if (error) setError(friendlyError(error.message));
+    if (error) setError(authErrorText(error));
     else track('signin', { method: 'google' });
     setBusy(false);
   };
@@ -116,7 +89,7 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
     setError(''); setNotice('');
     setBusy(true);
     const { error } = await signInWithApple();
-    if (error) setError(friendlyError(error.message));
+    if (error) setError(authErrorText(error));
     else track('signin', { method: 'apple' });
     setBusy(false);
   };
@@ -124,83 +97,55 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
   const handleForgot = async () => {
     setError(''); setNotice('');
     if (!email.trim()) {
-      setError('Enter your email first, then tap “Forgot password”.');
+      setError('Enter your email first, then tap this again.');
       return;
     }
     const { error } = await resetPassword(email.trim());
-    if (error) setError(friendlyError(error.message));
-    else setNotice('Password reset sent — check your email for the link.');
+    if (error) setError(authErrorText(error));
+    else setNotice('If there is an account with this email, a link to set a new password is on its way.');
   };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: c('bg') }} contentContainerStyle={{ paddingTop: topInset + 50, paddingHorizontal: 24, paddingBottom: insets.bottom + 40 }} keyboardShouldPersistTaps="handled">
-      {/* Logo + title */}
-      <View style={{ alignItems: 'center', marginBottom: 28 }}>
-        <View style={[{ width: 72, height: 72, borderRadius: 18, overflow: 'hidden', marginBottom: 16 }, glow(c('primary'), 0.45)]}>
-          <Image source={logo} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-        </View>
-        <Text style={{ fontSize: 24, fontFamily: ff.bold, letterSpacing: -0.36, color: c('fg') }}>Safe Spend</Text>
-        <Text style={{ fontSize: 13, color: c('fgMuted'), marginTop: 4 }}>Smart budgeting that respects your privacy</Text>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c('bg') }}>
+    <ScrollView contentContainerStyle={{ paddingTop: topInset + 32, paddingHorizontal: 24, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
+      <View style={{ alignItems: 'center', marginBottom: 24 }}>
+        <Image source={logo} accessibilityLabel="SafeSpend" style={{ width: 72, height: 72, marginBottom: 14 }} resizeMode="contain" />
+        <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, letterSpacing: -0.3, color: c('fg') }}>{signup ? 'Create your account' : 'Welcome back'}</Text>
       </View>
 
-      {/* Tabs */}
-      <View style={{ flexDirection: 'row', gap: 4, padding: 4, backgroundColor: c('surfaceSecondary'), borderRadius: 11, marginBottom: 18 }}>
-        {['signin', 'signup'].map((m) => {
-          const active = mode === m;
-          return (
-            <Pressable key={m} onPress={() => setMode(m)} style={[{ flex: 1, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center' }, active && { backgroundColor: c('surface') }]}>
-              <Text style={{ fontSize: 13, fontFamily: ff.med, color: active ? c('fg') : c('fgMuted') }}>{m === 'signin' ? 'Sign In' : 'Sign Up'}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <Segmented style={{ marginBottom: 18 }} options={[['signin', 'Sign in'], ['signup', 'Create account']]} value={mode} onChange={switchMode} />
 
-      {/* Form */}
       <View style={{ gap: 14 }}>
-        {mode === 'signup' ? (
-          <Input label="Your name" placeholder="Alex Kimani" value={fullName} onChange={setFullName} />
-        ) : null}
-        <Input label="Email" placeholder="you@example.com" value={email} onChange={setEmail} keyboardType="email-address" />
-        <Input label="Password" placeholder="••••••••" value={password} onChange={setPassword} secure />
-        {mode === 'signup' && password ? (
+        {signup ? <Input label="First name (optional)" placeholder="What should we call you?" value={fullName} onChange={setFullName} autoComplete="name" textContentType="name" autoCapitalize="words" /> : null}
+        <Input label="Email" placeholder="you@example.com" value={email} onChange={setEmail} keyboardType="email-address" autoComplete="email" textContentType="username" autoCapitalize="none" autoCorrect={false} />
+        <Input label="Password" placeholder={signup ? `At least ${MIN_PASSWORD} characters` : ''} value={password} onChange={setPassword} secure autoComplete={signup ? 'new-password' : 'current-password'} textContentType={signup ? 'newPassword' : 'password'} onSubmitEditing={handleEmail} />
+        {signup && strength ? (
           <View style={{ marginTop: -6, gap: 6 }}>
             <View style={{ flexDirection: 'row', gap: 4 }}>
-              {[1, 2, 3, 4, 5].map((i) => (
-                <View
-                  key={i}
-                  style={{
-                    flex: 1, height: 3, borderRadius: 9999,
-                    backgroundColor: i <= strength.score && strength.tone ? c(strength.tone) : c('surfaceSecondary'),
-                  }}
-                />
-              ))}
+              {[1, 2, 3, 4].map((i) => <View key={i} style={{ flex: 1, height: 4, borderRadius: 9999, backgroundColor: i <= strength.score ? c(strength.tone) : c('surfaceSecondary') }} />)}
             </View>
-            {strength.label ? (
-              <Text style={{ fontSize: 11, fontFamily: ff.med, color: strength.tone ? c(strength.tone) : c('fgMuted') }}>{strength.label}</Text>
-            ) : null}
+            <Text style={{ fontSize: 13, fontFamily: ff.med, color: c(strength.tone) }}>{strength.label}</Text>
           </View>
         ) : null}
-        {mode === 'signin' ? (
-          <Pressable style={{ alignSelf: 'flex-end' }} onPress={handleForgot}>
-            <Text style={{ color: c('primary'), fontSize: 13, fontFamily: ff.med }}>Forgot password?</Text>
-          </Pressable>
+        {!signup ? <View style={{ alignSelf: 'flex-end', marginTop: -6 }}><LinkButton onPress={handleForgot}>Forgot your password?</LinkButton></View> : null}
+        {error ? (
+          <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', gap: 10 }}>
+            <Icon name="alertTriangle" size={18} color={c('expense')} />
+            <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, fontFamily: ff.med, color: c('expense') }}>{error}</Text>
+          </View>
         ) : null}
-        {error ? <Text style={{ color: c('expense'), fontSize: 13, fontFamily: ff.med }}>{error}</Text> : null}
         {notice ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 11, borderWidth: 1, borderColor: c('income', 0.4), backgroundColor: c('income', 0.08) }}>
-            <Icon name="mail" size={16} color={c('income')} />
-            <Text style={{ flex: 1, fontSize: 12.5, color: c('fg'), lineHeight: 18 }}>{notice}</Text>
+          <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', gap: 10, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: c('income', 0.4), backgroundColor: c('income', 0.08) }}>
+            <Icon name="mail" size={18} color={c('income')} />
+            <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fg') }}>{notice}</Text>
           </View>
         ) : null}
-        <Button block size="lg" icon={mode === 'signin' ? 'shield' : 'sparkles'} onPress={handleEmail} disabled={busy}>
-          {busy ? 'Please wait…' : mode === 'signin' ? 'Sign In with Email' : 'Sign Up with Email'}
-        </Button>
+        <Button block size="lg" onPress={handleEmail} disabled={busy}>{busy ? 'One moment…' : signup ? 'Create account' : 'Sign in'}</Button>
       </View>
 
-      {/* Divider */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 22 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 20 }}>
         <View style={{ flex: 1, height: 1, backgroundColor: c('border') }} />
-        <Text style={{ fontSize: 10, fontFamily: ff.semi, letterSpacing: 1, textTransform: 'uppercase', color: c('fgMuted') }}>Or continue with</Text>
+        <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>or</Text>
         <View style={{ flex: 1, height: 1, backgroundColor: c('border') }} />
       </View>
 
@@ -225,19 +170,14 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
         </View>
       </Button>
 
-      {mode === 'signup' ? (
-        <Text style={{ fontSize: 11, color: c('fgMuted'), textAlign: 'center', marginTop: 16, lineHeight: 16 }}>
-          By signing up, you agree to our <Text style={{ color: c('primary') }} onPress={() => Linking.openURL(TERMS_URL)}>Terms of Service</Text> and <Text style={{ color: c('primary') }} onPress={() => Linking.openURL(PRIVACY_URL)}>Privacy Policy</Text>.
+      {signup ? (
+        <Text style={{ fontSize: 13, lineHeight: 20, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', marginTop: 16 }}>
+          By creating an account you agree to the <Text accessibilityRole="link" style={{ color: c('primary'), textDecorationLine: 'underline' }} onPress={() => Linking.openURL(TERMS_URL)}>terms of service</Text> and <Text accessibilityRole="link" style={{ color: c('primary'), textDecorationLine: 'underline' }} onPress={() => Linking.openURL(PRIVACY_URL)}>privacy policy</Text>.
         </Text>
       ) : null}
 
-      {/* Escape hatch back to the intro — tapping "I already have an account" by
-          mistake used to be a permanent one-way door. */}
-      {onBackToWelcome ? (
-        <Pressable onPress={onBackToWelcome} accessibilityRole="button" style={{ marginTop: 22, padding: 10, alignItems: 'center' }}>
-          <Text style={{ fontSize: 13, fontFamily: ff.med, color: c('fgMuted') }}>← Back to intro</Text>
-        </Pressable>
-      ) : null}
+      {onBackToWelcome ? <View style={{ marginTop: 18, alignItems: 'center' }}><LinkButton onPress={onBackToWelcome} tone={c('fgMuted')}>Back to the start</LinkButton></View> : null}
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }

@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
-import { toLocalISODate } from '../lib/date';
+import { toLocalISODate, formatDate } from '../lib/date';
 
 /**
- * Global time period used across Dashboard, Transactions, Budget and Reports.
+ * The time period shared by Activity, Budget and Reports. Home is always this month.
  * mode: 'month' | 'year' | 'all'. Provides ISO bounds [start, end) for queries,
  * a human label, and prev/next navigation.
  */
@@ -46,14 +46,19 @@ export function PeriodProvider({ children }) {
     } else {
       start = new Date(year, month, 1);
       end = new Date(year, month + 1, 1);
-      label = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(start);
+      label = formatDate(start, 'monthLong');
     }
     const isCurrent = mode === 'month' && year === now.getFullYear() && month === now.getMonth();
+    // Nothing has happened yet in a month or year that has not started.
+    const canGoNext = mode === 'month'
+      ? year * 12 + month < now.getFullYear() * 12 + now.getMonth()
+      : mode === 'year' && year < now.getFullYear();
     return {
       mode, setMode, year, month,
       start: iso(start), end: iso(end), label,
       next: () => go(1), prev: () => go(-1),
-      canGoNext: mode !== 'all',
+      canGoNext,
+      goToNow: () => { setYear(now.getFullYear()); setMonth(now.getMonth()); },
       isCurrent,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,38 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, Pressable, ScrollView, Alert } from 'react-native';
 import { FormSheet, AmountField, DateField } from '../components/FormSheet';
-import { Input, Icon } from '../components';
-import { c, ff } from '../theme/tokens';
+import { AccountField, useFormSave } from '../components/fields';
+import { Input } from '../components';
 import { supabase } from '../lib/supabase';
+import { mustSucceed } from '../lib/query';
 import { todayISO } from '../lib/date';
+import { parseAmount, amountToInput, round2 } from '../lib/amount';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
 import { currencySymbol, money } from '../lib/format';
 import { bumpRefresh } from '../contexts/RefreshContext';
 
-function AccountRow({ label, accounts, value, onChange, exclude, displayCurrency }) {
-  return (
-    <View>
-      <Text style={{ fontSize: 11, fontFamily: ff.semi, letterSpacing: 0.6, textTransform: 'uppercase', color: c('fgMuted'), marginBottom: 8 }}>{label}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-        {accounts.filter((a) => a.id !== exclude).map((a) => {
-          const active = value === a.id;
-          const foreign = a.currency && a.currency !== displayCurrency;
-          return (
-            <Pressable key={a.id} onPress={() => onChange(a.id)} accessibilityRole="button" accessibilityState={{ selected: active }} style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, backgroundColor: active ? c('primary', 0.12) : c('surfaceSecondary'), borderWidth: 1, borderColor: active ? c('primary') : 'transparent' }}>
-              <Text style={{ fontSize: 13, fontFamily: ff.med, color: active ? c('fg') : c('fgMuted') }}>{foreign ? `${a.name} · ${a.currency}` : a.name}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
-}
-
-const round2 = (x) => Math.round(x * 100) / 100;
-
-export default function TransferSheet({ open, onClose, onSaved, accounts = [], bottomInset = 0 }) {
+export default function TransferSheet({ open, onClose, onSaved, accounts = [], from: startFrom, to: startTo, bottomInset = 0 }) {
   const { user } = useAuth();
   const { settings } = useSettings();
   const { convert } = useFx();
@@ -43,73 +23,55 @@ export default function TransferSheet({ open, onClose, onSaved, accounts = [], b
   const [toTouched, setToTouched] = useState(false);
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayISO());
-  const [saving, setSaving] = useState(false);
+  const { saving, error, setError, run } = useFormSave(open);
 
-  const fromAcc = accounts.find((a) => a.id === from);
   const toAcc = accounts.find((a) => a.id === to);
-  const fromCur = fromAcc?.currency || settings.currency;
+  const fromCur = accounts.find((a) => a.id === from)?.currency || settings.currency;
   const toCur = toAcc?.currency || settings.currency;
   const crossCurrency = fromCur !== toCur;
 
   useEffect(() => {
-    if (open) {
-      setFrom(accounts[0]?.id || null);
-      setTo(accounts[1]?.id || null);
-      setAmount(''); setToAmount(''); setToTouched(false); setNote('');
-      setDate(todayISO());
-    }
+    if (!open) return;
+    const first = startFrom || accounts.find((a) => a.id !== startTo && !a.credit)?.id || accounts[0]?.id || null;
+    setFrom(first);
+    setTo(startTo || accounts.find((a) => a.id !== first)?.id || null);
+    setAmount(''); setToAmount(''); setToTouched(false); setNote(''); setDate(todayISO());
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Prefill the received amount from the FX rate until the user edits it.
+  // Prefill the received amount from the exchange rate until it is edited.
   useEffect(() => {
     if (!crossCurrency || toTouched) return;
-    const amt = parseFloat(String(amount).replace(/[^0-9.]/g, '')) || 0;
-    setToAmount(amt ? String(round2(convert(amt, fromCur, toCur))) : '');
+    const amt = parseAmount(amount);
+    setToAmount(amt ? amountToInput(convert(amt, fromCur, toCur)) : '');
   }, [amount, fromCur, toCur, crossCurrency, toTouched, convert]);
 
   const save = async () => {
-    const amt = parseFloat(String(amount).replace(/[^0-9.]/g, '')) || 0;
-    if (amt <= 0) { Alert.alert('Enter an amount', 'Amount must be greater than 0.'); return; }
-    if (!from || !to) { Alert.alert('Pick accounts', 'Choose both a source and destination account.'); return; }
-    if (from === to) { Alert.alert('Different accounts', 'Source and destination must differ.'); return; }
-
-    let toAmt = null;
-    if (crossCurrency) {
-      toAmt = parseFloat(String(toAmount).replace(/[^0-9.]/g, '')) || round2(convert(amt, fromCur, toCur));
-      if (toAmt <= 0) { Alert.alert('Received amount', 'Enter how much lands in the destination account.'); return; }
-    }
-
-    setSaving(true);
-    const { error } = await supabase.from('transfers').insert({
-      user_id: user.id, from_account_id: from, to_account_id: to, amount: amt,
-      to_amount: toAmt, date, note: note || null,
-    });
-    setSaving(false);
-    if (error) { Alert.alert('Could not save', error.message); return; }
-    bumpRefresh(); onSaved && onSaved();
-    onClose && onClose();
+    const amt = parseAmount(amount);
+    if (!from || !to || from === to) { setError('Choose two different accounts.'); return; }
+    if (amt <= 0) { setError('Enter an amount above 0.'); return; }
+    const toAmt = crossCurrency ? parseAmount(toAmount) || round2(convert(amt, fromCur, toCur)) : null;
+    if (crossCurrency && toAmt <= 0) { setError('Enter how much arrives in the other account.'); return; }
+    const ok = await run(() => mustSucceed(supabase.from('transfers').insert({
+      user_id: user.id, from_account_id: from, to_account_id: to, amount: amt, to_amount: toAmt, date, note: note.trim() || null,
+    })));
+    if (!ok) return;
+    bumpRefresh(); if (onSaved) onSaved(); if (onClose) onClose();
   };
 
+  // A rate under 1 rounds to "0.01" at two decimals, so quote whichever way
+  // round keeps its precision.
+  const [a, b] = convert(1, fromCur, toCur) >= 1 ? [fromCur, toCur] : [toCur, fromCur];
   return (
-    <FormSheet open={open} onClose={onClose} title="Transfer" onSave={save} saving={saving} saveLabel="Transfer" bottomInset={bottomInset}>
-      <AccountRow label="From" accounts={accounts} value={from} onChange={setFrom} exclude={to} displayCurrency={settings.currency} />
-      <View style={{ alignItems: 'center' }}><Icon name="arrowUpDown" size={18} color={c('fgMuted')} /></View>
-      <AccountRow label="To" accounts={accounts} value={to} onChange={setTo} exclude={from} displayCurrency={settings.currency} />
+    <FormSheet open={open} onClose={onClose} title="Move money" onSave={save} saving={saving} saveLabel="Save transfer" error={error} bottomInset={bottomInset}>
+      <AccountField label="From" accounts={accounts} value={from} onChange={(id) => { setFrom(id); if (id === to) setTo(accounts.find((x) => x.id !== id)?.id || null); }} />
+      <AccountField label="To" accounts={accounts} value={to} onChange={setTo} exclude={from} hint={toAcc?.credit ? 'This pays down what you owe on the card.' : undefined} />
       <AmountField label={crossCurrency ? `Amount sent (${fromCur})` : 'Amount'} value={amount} onChange={setAmount} symbol={currencySymbol(fromCur)} />
       {crossCurrency ? (
-        <View style={{ gap: 6 }}>
-          <AmountField label={`Amount received (${toCur})`} value={toAmount} onChange={(v) => { setToTouched(true); setToAmount(v); }} symbol={currencySymbol(toCur)} />
-          <Text style={{ fontSize: 11, color: c('fgMuted') }}>
-            {/* A sub-1 rate rounds to "$0.01" at cent precision — ~30% off if read
-                literally. Quote whichever direction actually carries precision. */}
-            {convert(1, fromCur, toCur) >= 1
-              ? `Auto-filled at today's rate (${money(1, { currency: fromCur, cents: false })} ≈ ${money(convert(1, fromCur, toCur), { currency: toCur })}). Edit if your bank used a different rate.`
-              : `Auto-filled at today's rate (${money(1, { currency: toCur, cents: false })} ≈ ${money(convert(1, toCur, fromCur), { currency: fromCur })}). Edit if your bank used a different rate.`}
-          </Text>
-        </View>
+        <AmountField label={`Amount received (${toCur})`} value={toAmount} onChange={(v) => { setToTouched(true); setToAmount(v); }} symbol={currencySymbol(toCur)}
+          hint={`Worked out at ${money(1, { currency: a, cents: false, reveal: true })} = ${money(convert(1, a, b), { currency: b, cents: true, reveal: true })}. Change it if your bank used another rate.`} />
       ) : null}
       <DateField label="Date" value={date} onChange={setDate} />
-      <Input label="Note (optional)" placeholder="e.g. Move to savings" value={note} onChange={setNote} />
+      <Input label="Note (optional)" placeholder="e.g. To savings" value={note} onChange={setNote} />
     </FormSheet>
   );
 }

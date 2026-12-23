@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { queryAll, allRows } from '../lib/query';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
 import { computeBalances } from '../lib/balances';
+import { countableDebts } from '../lib/netWorth';
 
 export const ASSET_CATEGORIES = [
   { value: 'cash', label: 'Cash' }, { value: 'investment', label: 'Investment' },
@@ -33,16 +35,16 @@ export function useNetWorth() {
     if (!user) return;
     setLoading(true); setError(null);
     try {
-      const [accRes, expRes, incRes, xferRes, assetRes, liabRes, snapRes, goalRes, debtRes] = await Promise.all([
+      const [accRes, expRes, incRes, xferRes, assetRes, liabRes, snapRes, goalRes, debtRes] = await queryAll([
         supabase.from('accounts').select('*').eq('user_id', user.id),
-        supabase.from('expenses').select('account_id, amount').eq('user_id', user.id),
-        supabase.from('incomes').select('account_id, amount').eq('user_id', user.id),
-        supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', user.id),
+        allRows(() => supabase.from('expenses').select('account_id, amount').eq('user_id', user.id)),
+        allRows(() => supabase.from('incomes').select('account_id, amount').eq('user_id', user.id)),
+        allRows(() => supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', user.id)),
         supabase.from('assets').select('*').eq('user_id', user.id).order('value', { ascending: false }),
         supabase.from('liabilities').select('*').eq('user_id', user.id).order('value', { ascending: false }),
-        supabase.from('networth_snapshots').select('net_worth, date').eq('user_id', user.id).order('date', { ascending: true }).limit(6),
+        supabase.from('networth_snapshots').select('net_worth, date').eq('user_id', user.id).order('date', { ascending: false }).limit(6),
         supabase.from('networth_goals').select('target_amount, target_date').eq('user_id', user.id).maybeSingle(),
-        supabase.from('debts').select('id, name, current_balance, currency').eq('user_id', user.id),
+        supabase.from('debts').select('id, name, current_balance, currency, is_active, linked_credit_account_id').eq('user_id', user.id),
       ]);
 
       const { assets: accountAssets, liabilities: accountLiabs, multiCurrency } = computeBalances(accRes.data || [], expRes.data || [], incRes.data || [], xferRes.data || [], { convert, displayCurrency: settings.currency });
@@ -55,23 +57,23 @@ export function useNetWorth() {
       const manualLiabTotal = manualLiabs.reduce((s2, l) => s2 + toDisplay(l.value, l.currency), 0);
 
       // Tracked debts (loans/cards added in the Debt tracker) are liabilities too.
-      const trackedDebts = (debtRes.data || []).map((d) => ({
+      const trackedDebts = countableDebts(debtRes.data || [], accRes.data || []).map((d) => ({
         id: d.id, name: d.name, category: 'loan', value: toDisplay(d.current_balance, d.currency), tracked: true,
-      })).filter((d) => d.value > 0);
+      }));
       const debtTotal = trackedDebts.reduce((s2, d) => s2 + d.value, 0);
 
       const totalAssets = accountAssets + manualAssetTotal;
       const totalLiabilities = accountLiabs + manualLiabTotal + debtTotal;
       const netWorth = totalAssets - totalLiabilities;
 
-      const snaps = (snapRes.data || []).map((s) => Number(s.net_worth || 0));
+      const snaps = (snapRes.data || []).map((s) => Number(s.net_worth || 0)).reverse(); // newest six, oldest first
       const trend = snaps.length >= 2 ? snaps : null;
 
       setData({
         netWorth, totalAssets, totalLiabilities,
         accountAssets, accountLiabs,
-        assets: manualAssets.map((a) => ({ id: a.id, name: a.name, category: a.category, value: toDisplay(a.value, a.currency), currency: a.currency, notes: a.notes })),
-        liabilities: manualLiabs.map((l) => ({ id: l.id, name: l.name, category: l.category, value: toDisplay(l.value, l.currency), currency: l.currency, notes: l.notes })),
+        assets: manualAssets.map((a) => ({ id: a.id, name: a.name, category: a.category, value: toDisplay(a.value, a.currency), nativeValue: Number(a.value || 0), currency: a.currency, notes: a.notes })),
+        liabilities: manualLiabs.map((l) => ({ id: l.id, name: l.name, category: l.category, value: toDisplay(l.value, l.currency), nativeValue: Number(l.value || 0), currency: l.currency, notes: l.notes })),
         trackedDebts,
         debtTotal,
         trend,

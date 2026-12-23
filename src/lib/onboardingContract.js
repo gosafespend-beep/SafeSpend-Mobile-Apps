@@ -20,57 +20,41 @@
  * suites run.
  */
 
-export const CONTRACT_VERSION = 3;
-
-/**
- * Steps by id. Names became ids in v3, when the flow went from seven screens to
- * twenty-one. Ids survive copy changes, which matters because analytics keys
- * off them -- renaming a title should not orphan a funnel.
- *
- * The canonical sequence lives in lib/onboardingSteps.js.
- */
-export const STEPS_FULL = [
-  'intro', 'currency', 'account-type', 'balance', 'income', 'pay-frequency',
-  'payday', 'has-bill', 'bill-name', 'bill-amount', 'bill-day', 'overspend',
-  'saving-for', 'goal-detail', 'has-debt', 'debt-detail', 'building', 'reveal',
-  'alerts', 'first-amount', 'first-what',
-];
-
-export const STEPS_FROM_WELCOME = STEPS_FULL.filter(
-  (s) => s !== 'intro' && s !== 'currency',
-);
-
 /*
- * Two permitted divergences from web, listed so they stay decisions rather
- * than becoming oversights:
- *
- *   Alerts     mobile only. Push permission and app lock have no web
- *              equivalent. It sits AFTER Reveal deliberately — asking for
- *              notification permission before the user has anything to be
- *              notified about is the weakest possible moment to ask.
- *
- *   Account /  mobile says 'Account' (it creates one), web says 'Accounts'
- *   Accounts   (it offers a multi-select of presets). Same stage, same
- *              captured field; the contract tracks the field, not the label.
+ * v4, mobile only for now. Mobile went from twenty-one screens to six: the data
+ * said people finished setup and then never logged anything (6 of 68). Web is
+ * still on v3, so the versions differ ON PURPOSE until web follows. The shared
+ * parts below (events, handoff keys, intents, feel) are unchanged on both.
  */
-export const PLATFORM_ONLY_STEPS = {
-  mobile: [{ step: 'Alerts', reason: 'Push permission and app lock have no web equivalent' }],
-  web: [],
+export const CONTRACT_VERSION = 4;
+export const WEB_CONTRACT_VERSION = 3;
+
+/** Steps by id; the canonical sequence lives in lib/onboardingSteps.js. */
+export const STEPS_FULL = ['currency', 'account', 'pay', 'bill', 'reveal', 'first-expense'];
+
+export const STEPS_FROM_WELCOME = STEPS_FULL.filter((s) => s !== 'currency');
+
+/** Where the questions that left the flow went. */
+export const MOVED_OUT = {
+  goal: 'Get set up list on Home',
+  debt: 'Get set up list on Home',
+  alerts: 'Home card, shown once there is a bill to be reminded about',
+  applock: 'Settings only; it used to switch itself on with notifications',
 };
 
 export const REQUIRED_FIELDS = [
-  { field: 'currency', step: 'Currency', why: 'Denominates every amount and every seeded row' },
-  { field: 'account', step: 'Account', why: 'Account type drives liquidity and credit-sign handling' },
-  { field: 'income', step: 'Money', why: 'Safe-to-Spend, the forecast and the coach all derive from it' },
-  { field: 'payday', step: 'Money', why: 'Determines when expected income lands this month' },
+  { field: 'currency', step: 'currency', why: 'Denominates every amount and every seeded row' },
+  { field: 'account', step: 'account', why: 'Account type drives liquidity and credit-sign handling' },
+  { field: 'income', step: 'pay', why: 'Safe-to-Spend, the forecast and the coach all derive from it' },
+  { field: 'payday', step: 'pay', why: 'Determines when expected income lands this month' },
 ];
 
 export const OPTIONAL_FIELDS = [
-  { field: 'bill', step: 'Money', why: 'One fixed bill makes the first projection non-trivial' },
-  { field: 'firstExpense', step: 'First expense', why: 'Activation: 34 of 37 accounts have never recorded one' },
+  { field: 'bill', step: 'bill', why: 'One fixed bill makes the first projection non-trivial' },
+  { field: 'firstExpense', step: 'first-expense', why: 'Activation: 62 of 68 accounts have never recorded one' },
 ];
 
-export const SEEDED_TABLES = ['accounts', 'recurring_transactions', 'bills', 'expenses'];
+export const SEEDED_TABLES = ['accounts', 'recurring_transactions', 'bills', 'expenses', 'categories'];
 
 export const REQUIRED_EVENTS = [
   'welcome_start',
