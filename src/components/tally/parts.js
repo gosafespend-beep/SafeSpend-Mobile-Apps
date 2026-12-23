@@ -1,0 +1,122 @@
+/* Made by the script that cuts the artwork. Boxes are [x, y, width, height] in the pixels of the drawing. */
+
+export const BOX = {
+  body: [228, 40, 800, 914],
+  armL: [214, 642, 170, 322],
+  armR: [872, 642, 168, 322],
+  legL: [336, 828, 254, 372],
+  legR: [666, 828, 254, 372],
+  lidU: [378, 330, 500, 190],
+  lidD: [378, 464, 500, 102],
+  joyL: [370, 324, 200, 248],
+  joyR: [686, 324, 200, 248],
+  white: [382, 336, 490, 222],
+  rim: [382, 336, 490, 222],
+  browL: [408, 260, 102, 62],
+  browR: [744, 260, 100, 58],
+  smile: [544, 548, 162, 52],
+  open: [546, 544, 166, 100],
+  flat: [574, 562, 108, 22],
+  iris: [410, 368, 436, 174],
+};
+
+export const PARTS = {
+  white: require('../../../assets/mascot/tally/white.png'),
+  rim: require('../../../assets/mascot/tally/rim.png'),
+  browL: require('../../../assets/mascot/tally/browl.png'),
+  browR: require('../../../assets/mascot/tally/browr.png'),
+  smile: require('../../../assets/mascot/tally/smile.png'),
+  open: require('../../../assets/mascot/tally/open.png'),
+  flat: require('../../../assets/mascot/tally/flat.png'),
+  safe: {
+    iris: require('../../../assets/mascot/tally/iris-teal.png'),
+    body: require('../../../assets/mascot/tally/safe-body.png'),
+    armL: require('../../../assets/mascot/tally/safe-arml.png'),
+    armR: require('../../../assets/mascot/tally/safe-armr.png'),
+    legL: require('../../../assets/mascot/tally/safe-legl.png'),
+    legR: require('../../../assets/mascot/tally/safe-legr.png'),
+    lidU: require('../../../assets/mascot/tally/safe-lidu.png'),
+    lidD: require('../../../assets/mascot/tally/safe-lidd.png'),
+    joyL: require('../../../assets/mascot/tally/safe-joyl.png'),
+    joyR: require('../../../assets/mascot/tally/safe-joyr.png'),
+  },
+  caution: {
+    iris: require('../../../assets/mascot/tally/iris-amber.png'),
+    body: require('../../../assets/mascot/tally/caution-body.png'),
+    armL: require('../../../assets/mascot/tally/caution-arml.png'),
+    armR: require('../../../assets/mascot/tally/caution-armr.png'),
+    legL: require('../../../assets/mascot/tally/caution-legl.png'),
+    legR: require('../../../assets/mascot/tally/caution-legr.png'),
+    lidU: require('../../../assets/mascot/tally/caution-lidu.png'),
+    lidD: require('../../../assets/mascot/tally/caution-lidd.png'),
+  },
+  steady: {
+    iris: require('../../../assets/mascot/tally/iris-amber.png'),
+    body: require('../../../assets/mascot/tally/steady-body.png'),
+    armL: require('../../../assets/mascot/tally/steady-arml.png'),
+    armR: require('../../../assets/mascot/tally/steady-armr.png'),
+    legL: require('../../../assets/mascot/tally/steady-legl.png'),
+    legR: require('../../../assets/mascot/tally/steady-legr.png'),
+    lidU: require('../../../assets/mascot/tally/steady-lidu.png'),
+    lidD: require('../../../assets/mascot/tally/steady-lidd.png'),
+  },
+};
+
+export const SCENES = {
+  wallet: {
+    source: require('../../../assets/mascot/scene-wallet.png'),
+    size: [578, 600],
+  },
+  coffee: {
+    source: require('../../../assets/mascot/scene-coffee.png'),
+    size: [397, 600],
+  },
+  receipt: {
+    source: require('../../../assets/mascot/scene-receipt.png'),
+    size: [487, 600],
+    blink: [170, 79, 219, 153],
+    blinkSource: require('../../../assets/mascot/tally/blink-receipt.png'),
+  },
+  calendar: {
+    source: require('../../../assets/mascot/scene-calendar.png'),
+    size: [600, 585],
+    blink: [83, 153, 253, 146],
+    blinkSource: require('../../../assets/mascot/tally/blink-calendar.png'),
+  },
+  jar: {
+    source: require('../../../assets/mascot/scene-jar.png'),
+    size: [589, 600],
+    blink: [258, 93, 220, 159],
+    blinkSource: require('../../../assets/mascot/tally/blink-jar.png'),
+  },
+  card: {
+    source: require('../../../assets/mascot/scene-card.png'),
+    size: [600, 593],
+    blink: [182, 85, 198, 132],
+    blinkSource: require('../../../assets/mascot/tally/blink-card.png'),
+  },
+  categories: {
+    source: require('../../../assets/mascot/tally/juggler.png'),
+    size: [536, 600],
+    blink: [156, 199, 211, 137],
+    blinkSource: require('../../../assets/mascot/tally/blink-categories.png'),
+    balls: [
+      { name: 'blue', box: [6, 147, 97, 96], source: require('../../../assets/mascot/tally/ball-blue.png') },
+      { name: 'red', box: [106, 8, 99, 99], source: require('../../../assets/mascot/tally/ball-red.png') },
+      { name: 'yellow', box: [314, 0, 99, 98], source: require('../../../assets/mascot/tally/ball-yellow.png') },
+      { name: 'purple', box: [438, 144, 98, 98], source: require('../../../assets/mascot/tally/ball-purple.png') },
+    ],
+  },
+  globe: {
+    source: require('../../../assets/mascot/scene-globe.png'),
+    size: [395, 600],
+    blink: [67, 115, 272, 142],
+    blinkSource: require('../../../assets/mascot/tally/blink-globe.png'),
+  },
+  payslip: {
+    source: require('../../../assets/mascot/scene-payslip.png'),
+    size: [559, 600],
+    blink: [199, 113, 217, 154],
+    blinkSource: require('../../../assets/mascot/tally/blink-payslip.png'),
+  },
+};

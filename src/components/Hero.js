@@ -17,12 +17,12 @@ export function Hero({ tone, children, style }) {
 
 /** Its label and amount. Shrinks to fit: a balance in shillings or rupiah is
  *  twice as long as one in dollars. */
-export function HeroAmount({ label, value, format, color, note, size = 28, center }) {
+export function HeroAmount({ label, value, format, color, note, size = 28, center, wait }) {
   const align = center ? 'center' : 'left';
   return (
     <View style={{ gap: 2, alignSelf: 'stretch' }}>
       {label ? <Text style={{ fontSize: 13, fontFamily: ff.med, color: c('fgMuted'), textAlign: align }}>{label}</Text> : null}
-      <AnimatedNumber value={value} format={format} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={1.3} style={[num(700), { fontSize: size, letterSpacing: -0.4, color: color || c('fg'), textAlign: align }]} />
+      <AnimatedNumber value={value} format={format} wait={wait} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={1.3} style={[num(700), { fontSize: size, letterSpacing: -0.4, color: color || c('fg'), textAlign: align }]} />
       {note ? <Text style={{ fontSize: 13, lineHeight: 18, fontFamily: ff.reg, color: c('fgMuted'), textAlign: align }}>{note}</Text> : null}
     </View>
   );

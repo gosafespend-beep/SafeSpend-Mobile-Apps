@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, Pressable } from 'react-native';
+import { FlowList } from '../components/motion';
 import { c, hsl, ff, numText } from '../theme/tokens';
 import { SectionHeader, RingProgress, Icon, Button, LinkButton, MenuButton } from '../components';
 import { Hero, HeroAmount } from '../components/Hero';
@@ -103,9 +104,9 @@ export default function GoalsScreen({ onOpen }) {
         </Hero>
       )}
       {active.length || reached.length ? <SectionHeader title="In progress" action={<LinkButton icon="plus" onPress={() => open('form')}>Set a goal</LinkButton>} /> : null}
-      {active.map(row)}
+      <FlowList gap={12}>{active.map(row)}</FlowList>
       {reached.length ? <SectionHeader title="Reached" /> : null}
-      {reached.map(row)}
+      <FlowList gap={12}>{reached.map(row)}</FlowList>
 
       <AddGoalSheet open={sheet?.kind === 'form'} editing={sheet?.goal || null} onClose={() => setSheet(null)} />
       <ContributionSheet open={sheet?.kind === 'add'} goal={sheet?.goal} onClose={() => setSheet(null)} />

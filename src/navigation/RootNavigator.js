@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, ScrollView, BackHandler, ActivityIndicator, RefreshControl, Alert, AppState, Linking, Modal, Pressable } from 'react-native';
+import { View, ScrollView, BackHandler, ActivityIndicator, RefreshControl, Alert, AppState, Linking, Modal, Pressable, Dimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer, DefaultTheme, useNavigation, useIsFocused, createNavigationContainerRef } from '@react-navigation/native';
@@ -64,6 +64,11 @@ import OnboardingScreen from '../screens/OnboardingScreen';
 import WelcomeScreen, { WELCOME_SEEN_KEY, PRE_CURRENCY_KEY, INTENT_KEY } from '../screens/WelcomeScreen';
 import AttentionScreen from '../screens/AttentionScreen';
 import AddSheet from '../screens/AddSheet';
+import FlightLayer from '../components/FlightLayer';
+import { fadeInTab, TabFade } from '../components/motion';
+import { useReducedMotion } from '../hooks/useReducedMotion';
+import { fly } from '../lib/flight';
+import { setMonthStatus } from '../lib/mood';
 import ImportMessageSheet from '../sheets/ImportMessageSheet';
 
 const Stack = createNativeStackNavigator();
@@ -83,7 +88,7 @@ let openAdd = null;
  * scroll container means scroll positions survive tab switches and lists can
  * be virtualized per-screen (pass scroll={false} for self-scrolling screens).
  */
-function Shell({ title, showLogo = false, back = false, fabClearance = false, scroll = true, children }) {
+function Shell({ tab, title, showLogo = false, back = false, fabClearance = false, scroll = true, children }) {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { bump } = useRefresh();
@@ -94,6 +99,30 @@ function Shell({ title, showLogo = false, back = false, fabClearance = false, sc
     // Spins until the reads are really done, and only a real refresh feels like one.
     settleReads(bump).then((ok) => { setRefreshing(false); if (ok) haptics.success(); });
   }, [bump]);
+
+  const body = scroll ? (
+    <ScrollView
+      style={{ flex: 1 }}
+      /*
+       * The bottom inset has to be added, not assumed. On a gesture-nav
+       * Android device the system bar occupies the bottom ~24-48dp of the
+       * screen and swallows taps aimed at anything under it; iOS reserves
+       * ~34pt for the home indicator. A fixed 24 puts the last button of a
+       * screen inside that strip, so the tap goes to the OS instead of the
+       * app -- which reads to the user as the button being broken.
+       */
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: (fabClearance ? 96 : 24) + insets.bottom }}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      onScroll={fabClearance ? onFabScroll : undefined}
+      scrollEventThrottle={32}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c('primary')} colors={[c('primary')]} />}
+    >
+      {children}
+    </ScrollView>
+  ) : (
+    <View style={{ flex: 1 }}>{children}</View>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: c('bg') }}>
@@ -107,29 +136,7 @@ function Shell({ title, showLogo = false, back = false, fabClearance = false, sc
         bellCount={attentionCount}
       />
       <StatusStrip />
-      {scroll ? (
-        <ScrollView
-          style={{ flex: 1 }}
-          /*
-           * The bottom inset has to be added, not assumed. On a gesture-nav
-           * Android device the system bar occupies the bottom ~24-48dp of the
-           * screen and swallows taps aimed at anything under it; iOS reserves
-           * ~34pt for the home indicator. A fixed 24 puts the last button of a
-           * screen inside that strip, so the tap goes to the OS instead of the
-           * app -- which reads to the user as the button being broken.
-           */
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: (fabClearance ? 96 : 24) + insets.bottom }}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          onScroll={fabClearance ? onFabScroll : undefined}
-          scrollEventThrottle={32}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c('primary')} colors={[c('primary')]} />}
-        >
-          {children}
-        </ScrollView>
-      ) : (
-        <View style={{ flex: 1 }}>{children}</View>
-      )}
+      {tab ? <TabFade id={tab}>{body}</TabFade> : body}
     </View>
   );
 }
@@ -137,6 +144,7 @@ function Shell({ title, showLogo = false, back = false, fabClearance = false, sc
 /** The five bottom tabs + FAB + AddSheet. */
 function TabsScreen() {
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
   const { session } = useAuth();
   const { bump } = useRefresh();
   const { show } = useToast();
@@ -173,7 +181,8 @@ function TabsScreen() {
       await AsyncStorage.setItem('first_txn_logged', 'true');
       if (older.some((r) => r.count > 0)) return;
       track('first_transaction');
-      celebrate('That’s your first one. Safe to Spend is up to date.');
+      await settleReads(() => {}); // the new number decides how this is said
+      celebrate('That’s your first one. Safe to Spend is up to date.', { mascot: 'safe' });
     } catch { /* best-effort */ }
   }, [session?.user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -248,14 +257,17 @@ function TabsScreen() {
         tabBar={(props) => (
           <TabBar
             active={props.state.routeNames[props.state.index]}
-            onChange={(id) => props.navigation.navigate(id)}
+            onChange={(id) => {
+              if (!reduced && id !== props.state.routeNames[props.state.index]) fadeInTab(id);
+              props.navigation.navigate(id);
+            }}
             bottomInset={insets.bottom}
           />
         )}
       >
         <Tab.Screen name="home">
           {({ navigation }) => (
-            <Shell title="SafeSpend" showLogo fabClearance>
+            <Shell tab="home" title="SafeSpend" showLogo fabClearance>
               <DashboardScreen
                 onOpenTxn={(t) => navigation.navigate('txn', { data: t })}
                 onGoTab={(t) => navigation.navigate(t)}
@@ -266,7 +278,7 @@ function TabsScreen() {
         </Tab.Screen>
         <Tab.Screen name="log">
           {({ navigation }) => (
-            <Shell title="Activity" fabClearance scroll={false}>
+            <Shell tab="log" title="Activity" fabClearance scroll={false}>
               <LogScreen
                 onOpenTxn={(t) => navigation.navigate('txn', { data: t })}
                 onSearch={() => navigation.navigate('search')}
@@ -276,21 +288,21 @@ function TabsScreen() {
         </Tab.Screen>
         <Tab.Screen name="budget">
           {() => (
-            <Shell title="Budget" fabClearance>
+            <Shell tab="budget" title="Budget" fabClearance>
               <BudgetScreen />
             </Shell>
           )}
         </Tab.Screen>
         <Tab.Screen name="reports">
           {() => (
-            <Shell title="Reports" fabClearance>
+            <Shell tab="reports" title="Reports" fabClearance>
               <ReportsScreen />
             </Shell>
           )}
         </Tab.Screen>
         <Tab.Screen name="more">
           {({ navigation }) => (
-            <Shell title="More">
+            <Shell tab="more" title="More">
               <MoreScreen
                 onNavigate={(id) => navigation.navigate(id)}
                 onSignOut={() => supabase.auth.signOut()}
@@ -306,10 +318,14 @@ function TabsScreen() {
         onDismiss={dismissCoach}
         bottom={92 + insets.bottom + 60}
       />
+      <FlightLayer />
       <AddSheet
         open={sheetOpen}
         onClose={() => { setSheetOpen(false); setAddMode(undefined); }}
-        onSaved={() => { bump(); show('Saved'); onFirstSaveCheck(); }}
+        onSaved={(entry) => {
+          if (!reduced && activeTab === 'home' && isFocused && entry?.flies) fly(entry, Dimensions.get('window').height);
+          bump(); show('Saved'); onFirstSaveCheck();
+        }}
         bottomInset={insets.bottom}
         initialMode={addMode}
       />
@@ -562,7 +578,7 @@ export default function RootNavigator() {
    * in, and what did save is remembered, so trying again never doubles them.
    */
   const seedProgress = useRef({});
-  const handleOnboardingComplete = async (answers, currency, { withoutSaving = false } = {}) => {
+  const handleOnboardingComplete = async (answers, currency, { withoutSaving = false, monthStatus } = {}) => {
     const uid = session?.user?.id;
     if (!uid) return { ok: false, error: new Error('Not signed in') };
     let expenseSaved = false;
@@ -582,8 +598,8 @@ export default function RootNavigator() {
       AsyncStorage.setItem('first_txn_logged', 'true').catch(() => {});
       cancelActivationNudge();
       track('first_transaction');
-      haptics.success();
-      celebrate('You’re set up, and your first expense is in.');
+      setMonthStatus(monthStatus);
+      celebrate('You’re set up, and your first expense is in.', { mascot: 'safe' });
     } else scheduleActivationNudge();
     return { ok: true };
   };

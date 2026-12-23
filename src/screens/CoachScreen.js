@@ -51,7 +51,7 @@ function Bubble({ role, text, soft }) {
 function CoachLocked({ onUpgrade }) {
   return (
     <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 14 }}>
-      <Mascot name="safe" height={140} />
+      <Mascot name="hello" height={150} />
       <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>Ask about your own money</Text>
       <Text style={{ fontSize: 15, lineHeight: 22, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', maxWidth: 320 }}>“Can I afford this?” “Where did it go?” The coach answers from your numbers. It comes with a plan.</Text>
       <Button size="lg" onPress={onUpgrade} style={{ alignSelf: 'center' }}>See plans</Button>
@@ -133,7 +133,7 @@ export default function CoachScreen() {
         {empty ? (
           <View style={{ flex: 1, justifyContent: 'center', gap: 14, paddingVertical: 24 }}>
             <View style={{ alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <Mascot name="safe" height={110} />
+              <Mascot name="hello" height={124} />
               <Text accessibilityRole="header" style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>What would you like to know?</Text>
             </View>
             {COACH_SUGGESTIONS.map((s) => (

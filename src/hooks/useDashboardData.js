@@ -1,3 +1,4 @@
+import { setMonthStatus } from '../lib/mood';
 import { useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
@@ -101,6 +102,7 @@ export function useDashboardData() {
         },
         asOf: now.getTime(),
       };
+      setMonthStatus(available.status);
       setData(payload);
       cacheSet(uid, cacheKey, payload);
 

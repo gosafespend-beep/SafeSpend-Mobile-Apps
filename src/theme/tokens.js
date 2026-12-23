@@ -15,6 +15,7 @@ export const motion = {
     standard: Easing.bezier(0.2, 0, 0, 1), // most UI moves
     decelerate: Easing.out(Easing.cubic),  // things arriving (count-ups, fills)
     accelerate: Easing.in(Easing.cubic),   // things leaving
+    breath: Easing.bezier(0.45, 0, 0.55, 1), // slow there-and-back
   },
   spring: { friction: 8, tension: 140 },     // default settle
   springKnob: { friction: 7, tension: 130 }, // toggles / small controls

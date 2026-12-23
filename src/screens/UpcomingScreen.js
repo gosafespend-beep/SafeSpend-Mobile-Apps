@@ -1,5 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { View, Text, Pressable } from 'react-native';
+import { FlowList } from '../components/motion';
+import { PaidTick, PaidWash } from '../components/PaidTick';
 import { c, ff, num } from '../theme/tokens';
 import { Card, PeriodPill, Icon, Button, SectionHeader, LinkButton, ListRow, MenuButton } from '../components';
 import { Facts } from '../components/Hero';
@@ -18,6 +20,7 @@ import { useAccounts } from '../hooks/useAccounts';
 import { useSettings } from '../contexts/SettingsContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
 import { useToast } from '../contexts/ToastContext';
+import { haptics } from '../lib/haptics';
 
 const EVERY = { daily: 'every day', weekly: 'every week', biweekly: 'every 2 weeks', monthly: 'every month', yearly: 'every year' };
 
@@ -73,17 +76,17 @@ function MonthGrid({ year, month, items, selected, onSelect }) {
 
 /** One bill, repeating payment or pay. Bills get a tick box: it is the thing
  *  people come here to do. */
-function Row({ item, amount, last, onTick, onMenu }) {
+function Row({ item: saved, ticked, amount, last, onTick, onMenu }) {
+  const item = ticked ? { ...saved, state: 'paid' } : saved;
   const bill = item.kind === 'bill';
   const paid = item.state === 'paid';
   const late = item.state === 'overdue';
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 60, paddingVertical: 8, paddingHorizontal: 14, borderBottomWidth: last ? 0 : 1, borderBottomColor: c('border', 0.5) }}>
+      {bill ? <PaidWash paid={paid} /> : null}
       {bill ? (
         <Pressable onPress={onTick} hitSlop={6} accessibilityRole="checkbox" accessibilityState={{ checked: paid }} accessibilityLabel={`${item.name} paid`} style={{ width: 38, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: paid ? c('income') : late ? c('expense') : c('fgMuted'), backgroundColor: paid ? c('income') : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-            {paid ? <Icon name="check" size={15} color={c('onPrimary')} stroke={2.8} /> : null}
-          </View>
+          <PaidTick paid={paid} late={late} />
         </Pressable>
       ) : (
         <View style={{ width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: item.income ? c('income', 0.15) : c('surfaceSecondary') }}>
@@ -113,6 +116,17 @@ export default function UpcomingScreen({ onOpenTxn }) {
   const [sheet, setSheet] = useState(null); // { editing } | { initial }
   const [menu, setMenu] = useState(null);
   const [paying, setPaying] = useState(null);
+  // Shown as paid from the tap; the saved state takes over when it arrives.
+  const [ticked, setTicked] = useState(() => new Set());
+  // By date as well: next month's copy of the bill is a separate thing to pay.
+  const tickId = (bill) => `${bill.id}|${bill.date}`;
+  const tickOn = (bill, on) => setTicked((prev) => { const n = new Set(prev); if (on) n.add(tickId(bill)); else n.delete(tickId(bill)); return n; });
+  useEffect(() => {
+    setTicked((prev) => {
+      const waiting = [...prev].filter((id) => (data?.items || []).some((i) => i.kind === 'bill' && tickId(i.source) === id && i.state !== 'paid'));
+      return waiting.length === prev.size ? prev : new Set(waiting);
+    });
+  }, [data]);
 
   const m = (n) => money(n, { currency: settings.currency });
   const native = (i) => money(i.nativeAmount, { currency: i.currency || settings.currency });
@@ -126,13 +140,20 @@ export default function UpcomingScreen({ onOpenTxn }) {
     return [...map.entries()];
   }, [data, day]);
 
+  // Another month or day is another list, and should not animate as a change.
+  const listId = `${data?.items?.[0]?.date?.slice(0, 7)}|${day}`;
+
   const pay = async (bill, accountId) => {
     let undo = null;
+    haptics.impact();
+    tickOn(bill, true);
     const ok = await tryWrite(async () => { undo = await markPaid(bill, accountId); }, 'Not marked as paid');
-    if (ok && undo) show(`${bill.name} marked as paid`, { action: 'Undo', onAction: () => tryWrite(undo, 'Not undone') });
+    if (!ok) tickOn(bill, false);
+    if (ok && undo) show(`${bill.name} marked as paid`, { action: 'Undo', onAction: () => { tickOn(bill, false); tryWrite(undo, 'Not undone'); } });
   };
   // Paying records an expense, so ask which account only when there is a choice.
   const tick = (i) => {
+    if (ticked.has(tickId(i.source))) return; // still saving
     if (i.state === 'paid') { tryWrite(() => undoPaid(i.source), 'Not changed'); return; }
     if (!requireWrite('mark_paid')) return;
     if (accounts.length > 1) setPaying(i); else pay(i.source);
@@ -193,14 +214,19 @@ export default function UpcomingScreen({ onOpenTxn }) {
 
           {day ? <LinkButton onPress={() => setDay(null)}>Show the whole month</LinkButton> : null}
           {!days.length ? <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', paddingVertical: 16 }}>{`Nothing in ${title}.`}</Text> : null}
-          {days.map(([date, list]) => (
-            <View key={date}>
-              <SectionHeader title={dayLabel(date)} />
-              <Card padded={false}>
-                {list.map((i, n) => <Row key={i.key} item={i} amount={native(i)} last={n === list.length - 1} onTick={() => tick(i)} onMenu={() => setMenu(i)} />)}
+          <FlowList resetKey={listId} gap={12}>
+            {days.map(([date, list]) => (
+              <View key={date}>
+                <SectionHeader title={dayLabel(date)} />
+                <Card padded={false}>
+                  <FlowList resetKey={listId}>
+                    {list.map((i, n) => <Row key={i.key} item={i} ticked={i.kind === 'bill' && ticked.has(tickId(i.source))} amount={native(i)} last={n === list.length - 1} onTick={() => tick(i)} onMenu={() => setMenu(i)} />)}
+        
+          </FlowList>
               </Card>
             </View>
           ))}
+          </FlowList>
 
           {data.paused.length ? (
             <View>

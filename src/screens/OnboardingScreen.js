@@ -116,7 +116,9 @@ export default function OnboardingScreen({ onComplete, topInset = 0, initialCurr
     setError(null);
     // `finished` first: a successful save unmounts this screen.
     finished.current = true;
-    const res = await onComplete(answers, currency, { withoutSaving });
+    // With the first expense counted, unlike the number shown on the last step.
+    const monthStatus = computeAvailableToSpend(previewInputs(buildSeed({ userId: null, currency, answers }))).status;
+    const res = await onComplete(answers, currency, { withoutSaving, monthStatus });
     if (!res || res.ok) {
       if (skippedAt) track('onboarding_skip', { step: skippedAt });
       track('onboarding_complete', {

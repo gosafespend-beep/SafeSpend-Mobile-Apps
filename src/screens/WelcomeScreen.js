@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, Pressable, Image, ScrollView, Animated } from 'react-native';
+import { View, Text, Pressable, ScrollView, Animated } from 'react-native';
+import Mascot from '../components/Mascot';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { c, ff, num, hsl } from '../theme/tokens';
@@ -12,7 +13,6 @@ import { currencyForCountry } from '../lib/regions';
 import { useRegion } from '../contexts/RegionContext';
 import { track } from '../lib/analytics';
 
-const logo = require('../../assets/gosafespend-icon-transparent.png');
 
 // Persisted so the app never shows this pre-auth flow twice, and so the
 // answers can prefill the post-sign-up setup.
@@ -116,7 +116,13 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
       <ScrollView key={name} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 22, paddingBottom: 20 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {name === 'Intro' ? (
           <View>
-            <Image source={logo} accessibilityLabel="SafeSpend" style={{ width: 84, height: 84, marginBottom: 22 }} resizeMode="contain" />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 14, marginBottom: 22 }}>
+              <Mascot name="hello" height={136} />
+              <View style={{ flex: 1, padding: 14, borderRadius: 16, borderBottomLeftRadius: 4, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border') }}>
+                <Text style={{ fontSize: 17, lineHeight: 23, fontFamily: ff.semi, color: c('fg') }}>Hi, I’m Tally.</Text>
+                <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>I keep count, so you always know where you stand.</Text>
+              </View>
+            </View>
             {heading('Know what you can spend', 'SafeSpend takes your money, sets aside your bills and savings, and shows you the rest.')}
             <View style={{ gap: 16 }}>
               {VALUE_PROPS.map((v) => (
