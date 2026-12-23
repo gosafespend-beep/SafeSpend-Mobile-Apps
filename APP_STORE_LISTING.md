@@ -140,10 +140,10 @@ user-generated public content, gambling, or restricted material.
 ---
 
 ## 10. Screenshots plan (captions overlaid on device frames)
-Required sizes: iPhone 6.9" (1320×2868) or 6.5" (1242×2688); iPad 13"/12.9" (2064×2752 / 2048×2732)
-— iPad is REQUIRED because supportsTablet is on. First 3 matter most (shown on the product page).
+Required sizes: iPhone 6.9" (1320×2868) or 6.5" (1242×2688)
+— no iPad set, the app is iPhone-only. First 3 matter most (shown on the product page).
 
-Recommended 6-panel story (same order for iPhone + iPad):
+Recommended 6-panel story (iPhone):
 1. "See where every dollar goes"        → Dashboard / overview with health score
 2. "Budgets that keep you on track"     → Category budgets screen
 3. "Never miss a bill again"            → Bills + reminders
