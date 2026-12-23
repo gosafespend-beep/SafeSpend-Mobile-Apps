@@ -7,7 +7,7 @@ import { useMarkDirty } from './formDirty';
 import { haptics } from '../lib/haptics';
 import { formatDate } from '../lib/date';
 import { firstDueDate } from '../lib/billSchedule';
-import { isNetworkError } from '../lib/query';
+import { plainError } from '../lib/query';
 
 /**
  * Saving a form: one place for the busy flag, the double-tap guard and the
@@ -23,7 +23,7 @@ export function useFormSave(open) {
     if (busy.current) return false;
     busy.current = true; setSaving(true); setError(null);
     try { await fn(); return true; } catch (e) {
-      setError(isNetworkError(e) ? 'No connection, so nothing was saved. Try again when you’re online.' : e.message || 'Could not save. Try again.');
+      setError(plainError(e, { offline: 'No connection, so nothing was saved. Try again when you’re online.', other: 'That didn’t save. It’s a problem on our side, so please try again in a moment.' }));
       return false;
     } finally { busy.current = false; setSaving(false); }
   };

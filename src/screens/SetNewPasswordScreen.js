@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, Alert } from 'react-native';
+import { KeyboardRoom } from '../components/KeyboardRoom';
 import { c, ff } from '../theme/tokens';
 import { Input, Button, LinkButton } from '../components';
 import { MIN_PASSWORD, authErrorText, passwordStrength } from '../lib/authText';
@@ -24,7 +25,7 @@ export default function SetNewPasswordScreen({ topInset = 0 }) {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c('bg') }}>
+    <KeyboardRoom style={{ backgroundColor: c('bg') }}>
       <View style={{ flex: 1, paddingTop: topInset + 60, paddingHorizontal: 24 }}>
         <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), letterSpacing: -0.3, marginBottom: 20 }}>Choose a new password</Text>
 
@@ -38,6 +39,6 @@ export default function SetNewPasswordScreen({ topInset = 0 }) {
           <LinkButton onPress={signOut} tone={c('fgMuted')}>Cancel</LinkButton>
         </View>
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }

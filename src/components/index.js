@@ -9,6 +9,7 @@ import { fabHidden } from '../lib/fabScroll';
 import { useAnimatedProgress, AnimatedNumber } from './motion';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { useMarkDirty } from './formDirty';
+import { useAutoFocus } from './KeyboardRoom';
 
 const tapHaptic = () => Haptics.selectionAsync().catch(() => {});
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -111,7 +112,8 @@ export function TabBar({ active, onChange, bottomInset = 0 }) {
           const isActive = t.id === active;
           return (
             <Pressable key={t.id} onPress={() => { tapHaptic(); onChange(t.id); }} accessibilityRole="tab" accessibilityState={{ selected: isActive }} accessibilityLabel={t.label} style={styles.tab}>
-              <View style={[styles.tabIcon, isActive && { backgroundColor: c('primary', 0.15) }]}>
+              {/* Android drops the round corners of a view that gains its first colour later; the key makes a new one. */}
+              <View key={isActive ? 'on' : 'off'} style={[styles.tabIcon, isActive && { backgroundColor: c('primary', 0.15) }]}>
                 <Icon name={t.icon} size={20} color={isActive ? c('primary') : c('fgMuted')} />
               </View>
               <Text maxFontSizeMultiplier={1.2} style={{ fontSize: 11, fontFamily: ff.med, color: isActive ? c('primary') : c('fgMuted') }}>
@@ -192,8 +194,8 @@ export function StatCard({ label, value, amount, format = (n) => String(n), vari
   // The View/Pressable container is shared so the tappable and static cards match.
   const Container = onPress ? Pressable : View;
   const pressProps = onPress
-    ? { onPress, accessibilityRole: 'button', accessibilityLabel: [label, amount != null ? format(amount) : value, subtitle].filter(Boolean).join(', '), style: ({ pressed }) => [styles.statCard, isDefault ? { backgroundColor: c('surface') } : null, { borderColor: border }, pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] }] }
-    : { style: [styles.statCard, isDefault ? { backgroundColor: c('surface') } : null, { borderColor: border }] };
+    ? { onPress, accessibilityRole: 'button', accessibilityLabel: [label, amount != null ? format(amount) : value, subtitle].filter(Boolean).join(', '), style: ({ pressed }) => [styles.statCard, { backgroundColor: c('surface') }, { borderColor: border }, pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] }] }
+    : { style: [styles.statCard, { backgroundColor: c('surface') }, { borderColor: border }] };
 
   return (
     <Container {...pressProps}>
@@ -489,6 +491,7 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
   const [focused, setFocused] = useState(false);
   const markDirty = useMarkDirty();
   const [reveal, setReveal] = useState(false);
+  const focus = useAutoFocus(autoFocus);
   const borderColor = error ? c('expense') : focused ? c('primary') : c('border');
   // Input hygiene: email fields must NOT auto-capitalize/autocorrect (a top cause of
   // "invalid credentials" from a mangled address) and secure fields should offer
@@ -521,7 +524,7 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
           keyboardType={keyboardType}
           autoCapitalize={cap}
           autoCorrect={corr}
-          autoFocus={autoFocus}
+          {...focus}
           autoComplete={complete}
           textContentType={contentType}
           onFocus={() => setFocused(true)}
@@ -559,7 +562,7 @@ export function Input({ label, placeholder, value, onChange, secure, leading, pr
 /* ── SECTION HEADER ─────────────────────────────────────────── */
 export function SectionHeader({ title, action }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 4, paddingTop: 14, paddingBottom: 8 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, paddingTop: 14, paddingBottom: 8 }}>
       <Text accessibilityRole="header" style={{ fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>{title}</Text>
       {action}
     </View>
@@ -595,7 +598,7 @@ export function Toggle({ on, onPress, label }) {
     a.start();
     return () => a.stop && a.stop();
   }, [on, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
-  const backgroundColor = anim.interpolate({ inputRange: [0, 1], outputRange: [c('surfaceMuted'), c('primary')] });
+  const backgroundColor = anim.interpolate({ inputRange: [0, 1], outputRange: [c('swatchIdle'), c('primary')] });
   const translateX = anim.interpolate({ inputRange: [0, 1], outputRange: [0, 18] });
   return (
     <Pressable

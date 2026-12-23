@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll } from '../lib/query';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -10,7 +11,7 @@ export function useRecurring() {
   const { user } = useAuth();
   const { tick } = useRefresh();
   const { settings } = useSettings();
-  const [rows, setRows] = useState(null);
+  const [rows, setRows] = useKept(`${user?.id}:repeats:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const uid = user?.id;
@@ -34,7 +35,7 @@ export function useRecurring() {
         currency: acct[r.account_id]?.currency || settings.currency,
       })));
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [uid, settings.currency]);
+  }, [uid, settings.currency, setRows]);
 
   useEffect(() => { load(); }, [load, tick]);
 

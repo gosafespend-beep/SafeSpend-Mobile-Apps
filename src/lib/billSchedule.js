@@ -36,3 +36,18 @@ export function firstDueDate(dueDay, now = new Date()) {
   if (thisMonth >= now.getDate()) return toLocalISODate(new Date(y, m, thisMonth));
   return toLocalISODate(new Date(y, m + 1, dueDayIn({ due_day: dueDay }, y, m + 1)));
 }
+
+/**
+ * A month's items by day, with what still needs someone first: late and coming
+ * days, then the days that are over and settled. `today` null keeps them all in
+ * one run, for a single chosen day.
+ */
+export function splitByDone(items, today) {
+  const byDay = (list) => {
+    const map = new Map();
+    list.forEach((i) => { if (!map.has(i.date)) map.set(i.date, []); map.get(i.date).push(i); });
+    return [...map.entries()];
+  };
+  const settled = (i) => !!today && i.date < today && (i.state === 'paid' || i.state === 'recorded');
+  return { days: byDay(items.filter((i) => !settled(i))), behind: byDay(items.filter(settled)) };
+}

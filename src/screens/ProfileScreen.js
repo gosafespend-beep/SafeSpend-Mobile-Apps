@@ -19,6 +19,7 @@ import ImportWizard from '../sheets/ImportWizard';
 import { useCategories } from '../hooks/useCategories';
 import { formatDate, todayISO } from '../lib/date';
 import { failureText, tryWrite } from '../lib/confirm';
+import { plainError } from '../lib/query';
 import { useToast } from '../contexts/ToastContext';
 import SocialAccountsSheet from '../sheets/SocialAccountsSheet';
 import ImportSheet from '../sheets/ImportSheet';
@@ -99,7 +100,7 @@ export default function ProfileScreen({ onReplayTour, onOpenSub }) {
   const runExport = async (fn) => {
     if (busy) return;
     setBusy(true);
-    try { await fn(user.id); } catch (e) { Alert.alert('Not exported', e.message || failureText(e)); }
+    try { await fn(user.id); } catch (e) { Alert.alert('Not exported', plainError(e)); }
     setBusy(false);
   };
 

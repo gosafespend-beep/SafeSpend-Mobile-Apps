@@ -7,15 +7,28 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
 import { computeBalances } from '../lib/balances';
 import { cacheGet, cacheSet } from '../lib/cache';
+import { useKept, sharedLoad } from '../lib/kept';
 
 const ICON_BY_TYPE = {
-  cash: 'wallet', bank: 'wallet', checking: 'wallet', savings: 'piggy',
+  cash: 'wallet', bank: 'landmark', checking: 'landmark', savings: 'piggy',
   credit: 'creditCard', investment: 'trendingUp', emergency: 'shield',
 };
 
 export function accountIcon(type) {
   const key = String(type || '').toLowerCase();
   return ICON_BY_TYPE[key] || 'wallet';
+}
+
+async function readAccounts(uid) {
+  const [accRes, expRes, incRes, xferRes] = await queryAll([
+    supabase.from('accounts').select('*').eq('user_id', uid).order('created_at', { ascending: true }),
+    allRows(() => supabase.from('expenses').select('account_id, amount').eq('user_id', uid)),
+    allRows(() => supabase.from('incomes').select('account_id, amount').eq('user_id', uid)),
+    allRows(() => supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', uid)),
+  ]);
+  const next = { accounts: accRes.data || [], expenses: expRes.data || [], incomes: incRes.data || [], transfers: xferRes.data || [] };
+  cacheSet(uid, 'accounts-raw', next);
+  return next;
 }
 
 /**
@@ -29,37 +42,30 @@ export function useAccounts() {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [raw, setRaw] = useState(null); // { accounts, expenses, incomes, transfers }
+  const [raw, setRaw] = useKept(`${user?.id}:accounts`, null, { onPhone: false }); // { accounts, expenses, incomes, transfers }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  const uid = user?.id;
   const load = useCallback(async () => {
-    if (!user) return;
+    if (!uid) return;
     setLoading(true); setError(null);
     try {
-      const [accRes, expRes, incRes, xferRes] = await queryAll([
-        supabase.from('accounts').select('*').eq('user_id', user.id).order('created_at', { ascending: true }),
-        allRows(() => supabase.from('expenses').select('account_id, amount').eq('user_id', user.id)),
-        allRows(() => supabase.from('incomes').select('account_id, amount').eq('user_id', user.id)),
-        allRows(() => supabase.from('transfers').select('from_account_id, to_account_id, amount, to_amount').eq('user_id', user.id)),
-      ]);
-      const next = { accounts: accRes.data || [], expenses: expRes.data || [], incomes: incRes.data || [], transfers: xferRes.data || [] };
-      setRaw(next);
-      cacheSet(user.id, 'accounts-raw', next);
+      setRaw(await sharedLoad(`${uid}:accounts`, tick, () => readAccounts(uid)));
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [user]);
+  }, [uid, tick, setRaw]);
 
   // Stale-while-revalidate: hydrate raw data, refresh over it.
   useEffect(() => {
     if (!user) return undefined;
     let active = true;
     cacheGet(user.id, 'accounts-raw').then((cached) => {
-      if (active && cached) setRaw((cur) => cur || cached);
+      if (active && cached) setRaw(cached, true);
     });
     return () => { active = false; };
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { load(); }, [load, tick]);
+  useEffect(() => { load(); }, [load]);
 
   const displayCurrency = settings.currency;
   const data = useMemo(() => {

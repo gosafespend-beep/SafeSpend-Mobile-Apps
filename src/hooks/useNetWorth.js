@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll, allRows } from '../lib/query';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -27,7 +28,7 @@ export function useNetWorth() {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [data, setData] = useState(null);
+  const [data, setData] = useKept(`${user?.id}:networth:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -81,7 +82,7 @@ export function useNetWorth() {
         goal: goalRes.data ? { target: Number(goalRes.data.target_amount || 0), targetDate: goalRes.data.target_date } : null,
       });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [user, convert, settings.currency]);
+  }, [user, convert, settings.currency, setData]);
 
   useEffect(() => { load(); }, [load, tick]);
 

@@ -4,6 +4,8 @@ import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import aesjs from 'aes-js';
 import { createClient } from '@supabase/supabase-js';
+import { guardedFetch } from './session';
+import { appUserAgent } from './deviceName';
 
 // Public anon/publishable values — safe to embed (identical to the web app's
 // src/integrations/supabase/client.ts). RLS enforces all access control.
@@ -34,31 +36,65 @@ class LargeSecureStore {
     return aesjs.utils.utf8.fromBytes(decryptedBytes);
   }
 
+  // supabase-js reads the sign-in before every single request. Unlocking it each
+  // time went through the phone's key store and a decryption in JavaScript, and
+  // a screen that makes ten requests waited seconds for it. Read once, keep it.
+  _open = {};
+
   async getItem(key) {
-    const encrypted = await AsyncStorage.getItem(key);
-    if (!encrypted) return null;
+    if (!(key in this._open)) {
+      const read = this._read(key);
+      this._open[key] = read;
+      // Nothing there may only mean the key store was not ready; look again.
+      read.then((v) => { if (v == null && this._open[key] === read) delete this._open[key]; });
+    }
+    return this._open[key];
+  }
+
+  async _read(key) {
     try {
-      return await this._decrypt(key, encrypted);
+      const encrypted = await AsyncStorage.getItem(key);
+      return encrypted ? await this._decrypt(key, encrypted) : null;
     } catch {
       return null;
     }
   }
 
   async setItem(key, value) {
+    this._open[key] = Promise.resolve(value);
     await AsyncStorage.setItem(key, await this._encrypt(key, value));
   }
 
   async removeItem(key) {
+    delete this._open[key];
     await SecureStore.deleteItemAsync(key);
     await AsyncStorage.removeItem(key);
   }
 }
 
+const storage = new LargeSecureStore();
+let signedIn = false;
+/** Told by AuthContext. While true, a request without a sign-in counts as offline. */
+export const setSignedIn = (v) => { signedIn = !!v; };
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  // So that "Where you’re signed in" can name this phone.
+  global: { headers: { 'User-Agent': appUserAgent() }, fetch: guardedFetch({ fetch: (...a) => fetch(...a), publicKey: SUPABASE_ANON_KEY, isSignedIn: () => signedIn }) },
   auth: {
-    storage: new LargeSecureStore(),
+    storage,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
   },
 });
+
+/** Drop the sign-in from this phone without asking the server. */
+export const forgetSession = () => storage.removeItem(supabase.auth.storageKey);
+
+/** The sign-in kept on this phone, even if it has expired. No network. */
+export async function savedSession() {
+  try {
+    const s = JSON.parse(await storage.getItem(supabase.auth.storageKey));
+    return s?.access_token && s?.refresh_token && s?.user ? s : null;
+  } catch { return null; }
+}

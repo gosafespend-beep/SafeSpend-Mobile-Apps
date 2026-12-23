@@ -15,6 +15,7 @@ import { formatDate, dayLabel, leadingBlanks, weekdayLabels, toLocalISODate } fr
 import { supabase } from '../lib/supabase';
 import { mustSucceed } from '../lib/query';
 import { nextDueFromToday } from '../lib/recurring';
+import { splitByDone } from '../lib/billSchedule';
 import { confirmDelete, tryWrite } from '../lib/confirm';
 import { useUpcoming } from '../hooks/useUpcoming';
 import { useAccounts } from '../hooks/useAccounts';
@@ -78,7 +79,7 @@ function MonthGrid({ year, month, items, selected, onSelect }) {
 /** One bill, repeating payment or pay. Bills get a tick box: it is the thing
  *  people come here to do. */
 function Row({ item: saved, ticked, amount, last, onTick, onMenu }) {
-  const item = ticked ? { ...saved, state: 'paid' } : saved;
+  const item = ticked === undefined ? saved : { ...saved, state: ticked ? 'paid' : saved.daysLeft < 0 ? 'overdue' : 'due' };
   const bill = item.kind === 'bill';
   const paid = item.state === 'paid';
   const late = item.state === 'overdue';
@@ -117,15 +118,15 @@ export default function UpcomingScreen({ onOpenTxn }) {
   const [sheet, setSheet] = useState(null); // { editing } | { initial }
   const [menu, setMenu] = useState(null);
   const [paying, setPaying] = useState(null);
-  // Shown as paid from the tap; the saved state takes over when it arrives.
-  const [ticked, setTicked] = useState(() => new Set());
+  // Shown as paid (or not) from the tap; the saved state takes over when it arrives.
+  const [ticked, setTicked] = useState(() => new Map());
   // By date as well: next month's copy of the bill is a separate thing to pay.
   const tickId = (bill) => `${bill.id}|${bill.date}`;
-  const tickOn = (bill, on) => setTicked((prev) => { const n = new Set(prev); if (on) n.add(tickId(bill)); else n.delete(tickId(bill)); return n; });
+  const tickOn = (bill, on) => setTicked((prev) => { const n = new Map(prev); if (on === undefined) n.delete(tickId(bill)); else n.set(tickId(bill), on); return n; });
   useEffect(() => {
     setTicked((prev) => {
-      const waiting = [...prev].filter((id) => (data?.items || []).some((i) => i.kind === 'bill' && tickId(i.source) === id && i.state !== 'paid'));
-      return waiting.length === prev.size ? prev : new Set(waiting);
+      const waiting = [...prev].filter(([id, on]) => (data?.items || []).some((i) => i.kind === 'bill' && tickId(i.source) === id && (i.state === 'paid') !== on));
+      return waiting.length === prev.size ? prev : new Map(waiting);
     });
   }, [data]);
 
@@ -135,11 +136,10 @@ export default function UpcomingScreen({ onOpenTxn }) {
   const isNow = at.year === now.getFullYear() && at.month === now.getMonth();
   const move = (by) => { setDay(null); setAt((p) => { const d = new Date(p.year, p.month + by, 1); return { year: d.getFullYear(), month: d.getMonth() }; }); };
 
-  const days = useMemo(() => {
-    const map = new Map();
-    (data?.items || []).filter((i) => !day || i.date === day).forEach((i) => { if (!map.has(i.date)) map.set(i.date, []); map.get(i.date).push(i); });
-    return [...map.entries()];
-  }, [data, day]);
+  const { days, behind } = useMemo(
+    () => splitByDone((data?.items || []).filter((i) => !day || i.date === day), day ? null : toLocalISODate()),
+    [data, day],
+  );
 
   // Another month or day is another list, and should not animate as a change.
   const listId = `${data?.items?.[0]?.date?.slice(0, 7)}|${day}`;
@@ -149,13 +149,17 @@ export default function UpcomingScreen({ onOpenTxn }) {
     haptics.impact();
     tickOn(bill, true);
     const ok = await tryWrite(async () => { undo = await markPaid(bill, accountId); }, 'Not marked as paid');
-    if (!ok) tickOn(bill, false);
-    if (ok && undo) show(`${bill.name} marked as paid`, { action: 'Undo', onAction: () => { tickOn(bill, false); tryWrite(undo, 'Not undone'); } });
+    if (!ok) tickOn(bill);
+    if (ok && undo) show(`${bill.name} marked as paid`, { action: 'Undo', onAction: () => unpay(bill, undo, 'Not undone') });
+  };
+  const unpay = async (bill, run, title) => {
+    tickOn(bill, false);
+    if (!(await tryWrite(run, title))) tickOn(bill);
   };
   // Paying records an expense, so ask which account only when there is a choice.
   const tick = (i) => {
     if (ticked.has(tickId(i.source))) return; // still saving
-    if (i.state === 'paid') { tryWrite(() => undoPaid(i.source), 'Not changed'); return; }
+    if (i.state === 'paid') { unpay(i.source, () => undoPaid(i.source), 'Not changed'); return; }
     if (!requireWrite('mark_paid')) return;
     if (accounts.length > 1) setPaying(i); else pay(i.source);
   };
@@ -170,9 +174,12 @@ export default function UpcomingScreen({ onOpenTxn }) {
     title: `Delete ${r.name}?`, message: 'It stops repeating. What was already recorded stays in Activity.',
     run: () => mustSucceed(supabase.from('recurring_transactions').delete().eq('id', r.id)),
   });
-  const pause = (r) => tryWrite(() => mustSucceed(supabase.from('recurring_transactions').update(
-    r.isActive ? { is_active: false } : { is_active: true, next_due: nextDueFromToday(r.nextDue, r.frequency) },
-  ).eq('id', r.id)));
+  const setPaused = (r, change) => tryWrite(() => mustSucceed(supabase.from('recurring_transactions').update(change).eq('id', r.id)));
+  // The row moves to the bottom of the screen, so say what happened to it.
+  const pause = async (r) => {
+    const ok = await setPaused(r, r.isActive ? { is_active: false } : { is_active: true, next_due: nextDueFromToday(r.nextDue, r.frequency) });
+    if (ok) show(r.isActive ? `${r.name} paused` : `${r.name} is running again`, { action: 'Undo', onAction: () => setPaused(r, { is_active: r.isActive, next_due: r.nextDue }) });
+  };
 
   const optionsFor = (i) => {
     if (!i) return [];
@@ -196,7 +203,7 @@ export default function UpcomingScreen({ onOpenTxn }) {
     <View style={{ padding: 14, paddingBottom: 28, gap: 12 }}>
       <PeriodPill value={title} onPrev={() => move(-1)} onNext={() => move(1)} onReset={isNow ? null : () => { setDay(null); setAt({ year: now.getFullYear(), month: now.getMonth() }); }} resetLabel="This month" />
 
-      {!data ? (error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton rows={4} />) : !data.anything && !data.items.length ? (
+      {!data ? (error ? <ErrorState onRetry={reload} /> : <View style={{ margin: -14 }}><ScreenSkeleton rows={4} /></View>) : !data.anything && !data.items.length ? (
         <EmptyState
           mascot="calendar"
           title="Nothing coming up"
@@ -216,14 +223,15 @@ export default function UpcomingScreen({ onOpenTxn }) {
           <Button block variant="outline" icon="plus" onPress={() => add()}>Add something that repeats</Button>
 
           {day ? <LinkButton onPress={() => setDay(null)}>Show the whole month</LinkButton> : null}
-          {!days.length ? <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', paddingVertical: 16 }}>{`Nothing in ${title}.`}</Text> : null}
+          {!days.length && !behind.length ? <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', paddingVertical: 16 }}>{`Nothing in ${title}.`}</Text> : null}
           <FlowList resetKey={listId} gap={12}>
-            {days.map(([date, list]) => (
-              <View key={date}>
+            {[...days, ...behind].map(([date, list], at) => (
+              <View key={`${at < days.length ? 'next' : 'done'}${date}`}>
+                {days.length && at === days.length ? <Text accessibilityRole="header" style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg'), marginTop: 12, marginBottom: 6, paddingHorizontal: 4 }}>Already done</Text> : null}
                 <SectionHeader title={dayLabel(date)} />
                 <Card padded={false}>
                   <FlowList resetKey={listId}>
-                    {list.map((i, n) => <Row key={i.key} item={i} ticked={i.kind === 'bill' && ticked.has(tickId(i.source))} amount={native(i)} last={n === list.length - 1} onTick={() => tick(i)} onMenu={() => setMenu(i)} />)}
+                    {list.map((i, n) => <Row key={i.key} item={i} ticked={i.kind === 'bill' ? ticked.get(tickId(i.source)) : undefined} amount={native(i)} last={n === list.length - 1} onTick={() => tick(i)} onMenu={() => setMenu(i)} />)}
         
           </FlowList>
               </Card>

@@ -9,7 +9,7 @@ import { convert, toUsd } from '../fx';
 import { computeRollover } from '../budgetMath';
 import { advanceDate } from '../recurring';
 import { computeHealthScore } from '../healthScore';
-import { parseNaturalLanguage } from '../nlparse';
+import { parseNaturalLanguage, commonCategory } from '../nlparse';
 import { parsePrice, formatLikePrice, csvCell } from '../format';
 
 const acct = (id, over = {}) => ({ id, initial_balance: 0, type: 'bank', is_active: true, currency: 'USD', ...over });
@@ -372,5 +372,29 @@ describe('parseNaturalLanguage — quick add', () => {
   test('salary is income; garbage is null', () => {
     expect(parseNaturalLanguage('salary 5000').type).toBe('income');
     expect(parseNaturalLanguage('no numbers here')).toBeNull();
+  });
+  test('understands days, and keeps them out of the name', () => {
+    const wed = new Date(2026, 11, 23, 21);
+    const read = (t) => { const r = parseNaturalLanguage(t, wed); return [r.amount, r.note, r.date]; };
+    expect(read('lunch 12.50 yesterday')).toEqual([12.5, 'Lunch', '2026-12-22']);
+    expect(read('fuel 40 on monday')).toEqual([40, 'Fuel', '2026-12-21']);
+    expect(read('fuel 40 wednesday')).toEqual([40, 'Fuel', '2026-12-16']);
+    expect(read('3 days ago shoes 60')).toEqual([60, 'Shoes', '2026-12-20']);
+    expect(read('coffee 4.50')).toEqual([4.5, 'Coffee', null]);
+  });
+  test('picks the price out of several numbers', () => {
+    expect(parseNaturalLanguage('2 coffees 9.50').amount).toBe(9.5);
+    expect(parseNaturalLanguage('dinner for 4 $80').amount).toBe(80);
+    expect(parseNaturalLanguage('rent 45k')).toMatchObject({ amount: 45000, note: 'Rent' });
+    expect(parseNaturalLanguage('1,250 shoes size 42').amount).toBe(1250);
+    expect(parseNaturalLanguage('Ksh 500 airtime')).toMatchObject({ amount: 500, note: 'Airtime' });
+  });
+  test('"interesting" is not interest', () => {
+    expect(parseNaturalLanguage('interesting book 12').type).toBe('expense');
+  });
+  test('guesses a category only when there is no doubt', () => {
+    expect(commonCategory('Lunch with Sam')).toBe('Dining Out');
+    expect(commonCategory('taxi to dinner')).toBeNull();
+    expect(commonCategory('Something else')).toBeNull();
   });
 });

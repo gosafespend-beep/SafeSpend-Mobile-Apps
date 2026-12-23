@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, ScrollView, BackHandler, ActivityIndicator, RefreshControl, Alert, AppState, Linking, Modal, Pressable, Dimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NavigationContainer, DefaultTheme, useNavigation, useIsFocused, createNavigationContainerRef } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, useNavigation, useIsFocused, useScrollToTop, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { c, currentThemeMode } from '../theme/tokens';
@@ -61,6 +61,7 @@ import MFAScreen from '../screens/MFAScreen';
 import SetNewPasswordScreen from '../screens/SetNewPasswordScreen';
 import LockScreen from '../screens/LockScreen';
 import OnboardingScreen from '../screens/OnboardingScreen';
+import SystemBarBacking from '../components/SystemBarBacking';
 import WelcomeScreen, { WELCOME_SEEN_KEY, PRE_CURRENCY_KEY, INTENT_KEY } from '../screens/WelcomeScreen';
 import AttentionScreen from '../screens/AttentionScreen';
 import AddSheet from '../screens/AddSheet';
@@ -93,6 +94,8 @@ function Shell({ tab, title, showLogo = false, back = false, fabClearance = fals
   const navigation = useNavigation();
   const { bump } = useRefresh();
   const { count: attentionCount } = useAttention();
+  const scroller = useRef(null);
+  useScrollToTop(scroller);
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = useCallback(() => {
     setRefreshing(true);
@@ -102,6 +105,7 @@ function Shell({ tab, title, showLogo = false, back = false, fabClearance = fals
 
   const body = scroll ? (
     <ScrollView
+      ref={scroller}
       style={{ flex: 1 }}
       /*
        * The bottom inset has to be added, not assumed. On a gesture-nav
@@ -137,6 +141,7 @@ function Shell({ tab, title, showLogo = false, back = false, fabClearance = fals
       />
       <StatusStrip />
       {tab ? <TabFade id={tab}>{body}</TabFade> : body}
+      {!tab ? <SystemBarBacking /> : null}
     </View>
   );
 }
@@ -145,7 +150,7 @@ function Shell({ tab, title, showLogo = false, back = false, fabClearance = fals
 function TabsScreen() {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const { session } = useAuth();
+  const { session, signOut } = useAuth();
   const { bump } = useRefresh();
   const { show } = useToast();
   const { requireWrite } = useEntitlement();
@@ -159,7 +164,13 @@ function TabsScreen() {
 
   // First-run coachmark on the FAB — the "show, don't tell" nudge to log a txn.
   useEffect(() => {
-    AsyncStorage.getItem('pref_coach_fab_seen').then((v) => { if (v == null) setCoachSeen(false); }).catch(() => {});
+    AsyncStorage.getItem('pref_coach_fab_seen').then(async (v) => {
+      if (v != null) return;
+      // Someone who already logs things, on a new phone, does not need telling.
+      const { data, error } = await supabase.from('expenses').select('id').limit(3);
+      if (error || data.length < 3) setCoachSeen(false);
+      else AsyncStorage.setItem('pref_coach_fab_seen', 'true').catch(() => {});
+    }).catch(() => {});
   }, []);
   const dismissCoach = useCallback(() => {
     setCoachSeen(true);
@@ -258,7 +269,10 @@ function TabsScreen() {
           <TabBar
             active={props.state.routeNames[props.state.index]}
             onChange={(id) => {
-              if (!reduced && id !== props.state.routeNames[props.state.index]) fadeInTab(id);
+              const here = props.state.routes[props.state.index];
+              // Tapping the tab you are on takes you back to its top.
+              if (id === here.name) { props.navigation.emit({ type: 'tabPress', target: here.key, canPreventDefault: true }); showFab(); return; }
+              if (!reduced) fadeInTab(id);
               props.navigation.navigate(id);
             }}
             bottomInset={insets.bottom}
@@ -305,7 +319,7 @@ function TabsScreen() {
             <Shell tab="more" title="More">
               <MoreScreen
                 onNavigate={(id) => navigation.navigate(id)}
-                onSignOut={() => supabase.auth.signOut()}
+                onSignOut={signOut}
               />
             </Shell>
           )}
@@ -693,6 +707,7 @@ export default function RootNavigator() {
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
             <PaywallScreen source={paywall.source} onClose={dismissPaywall} />
           </ScrollView>
+          <SystemBarBacking />
         </View>
       </Modal>
       {/* Lock screen is overlaid on top of the live nav tree (like the paywall

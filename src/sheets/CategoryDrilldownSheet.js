@@ -15,6 +15,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { usePeriod } from '../contexts/PeriodContext';
 import { useFx } from '../contexts/FxContext';
+import SystemBarBacking from '../components/SystemBarBacking';
 
 /** The entries behind one category, for the period on screen. */
 export default function CategoryDrilldownSheet({ open, onClose, category }) {
@@ -68,6 +69,7 @@ export default function CategoryDrilldownSheet({ open, onClose, category }) {
             renderItem={({ item, index }) => <TxnRow txn={item} currency={cur} showDate last={index === rows.length - 1} />}
           />
         )}
+        <SystemBarBacking />
       </View>
     </Modal>
   );

@@ -6,6 +6,9 @@ import { c, ff, shadow } from '../theme/tokens';
 import { Icon } from '../components';
 import Mascot from '../components/Mascot';
 
+/** How long a message with an Undo stays. Nothing may become final before then. */
+export const UNDO_MS = 6000;
+
 const ToastContext = createContext({ show: () => {} });
 
 /**
@@ -37,7 +40,7 @@ export function ToastProvider({ children }) {
     AccessibilityInfo.announceForAccessibility(message);
     Animated.spring(anim, { toValue: 1, useNativeDriver: true, speed: 18, bounciness: 6 }).start();
     // Undo toasts linger a little longer so the action is actually reachable.
-    hideTimer.current = setTimeout(hide, action ? Math.max(duration, 6000) : Math.max(duration, message.length * 70));
+    hideTimer.current = setTimeout(hide, action ? Math.max(duration, UNDO_MS) : Math.max(duration, message.length * 70));
   }, [anim, hide]);
 
   const runAction = () => {

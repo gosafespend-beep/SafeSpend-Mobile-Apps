@@ -122,13 +122,17 @@ export function PaymentSheet({ open, onClose, onSaved, debt, bottomInset = 0 }) 
   };
 
   const owed = money(debt?.nativeCurrent || 0, { currency });
+  // Paying from an account in another currency: say how much of it goes.
+  const payer = accounts.find((a) => a.id === payFrom);
+  const leaves = payer && payer.currency !== currency && parseAmount(amount) > 0
+    ? `About ${money(round2(convert(parseAmount(amount), currency, payer.currency)), { currency: payer.currency })} leaves ${payer.name}. ` : '';
   return (
     <FormSheet open={open} onClose={onClose} title={debt ? `Pay ${debt.name}` : 'Record a payment'} onSave={save} saving={saving} saveLabel="Record payment" error={error} bottomInset={bottomInset}>
       <AmountField label="Amount" value={amount} onChange={setAmount} symbol={currencySymbol(currency)} hint={`You owe ${owed}.`} />
       {accounts.length ? (
         <ChipField label="Take it from" value={payFrom} onChange={setPayFrom}
           options={[{ value: NOT_RECORDED, label: 'Don’t change an account' }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]}
-          hint={payFrom === NOT_RECORDED ? 'Choose an account if this payment isn’t in your log yet.' : card ? `Recorded as a transfer to ${card.name}.` : 'Recorded as spending under “Debt payment”.'} />
+          hint={payFrom === NOT_RECORDED ? 'Choose an account if this payment isn’t in your log yet.' : `${leaves}${card ? `Recorded as a transfer to ${card.name}.` : 'Recorded as spending under “Debt payment”.'}`} />
       ) : null}
       <DateField label="Date" value={date} onChange={setDate} />
       <Input label="Note (optional)" placeholder="e.g. Extra payment" value={note} onChange={setNote} />

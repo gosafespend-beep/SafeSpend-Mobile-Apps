@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Safe-to-Spend home-screen widget (RemoteViews-compatible views only). -->
+<LinearLayout
+  xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:orientation="vertical"
+  android:gravity="center_vertical"
+  android:background="@drawable/widget_bg"
+  android:padding="14dp">
+
+  <TextView
+    android:id="@+id/widget_kicker"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="@string/widget_kicker"
+    android:textSize="10sp"
+    android:letterSpacing="0.08"
+    android:textAllCaps="true"
+    android:fontFamily="sans-serif-medium"
+    android:textColor="#8A94A6" />
+
+  <TextView
+    android:id="@+id/widget_amount"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="2dp"
+    android:text="@string/widget_placeholder"
+    android:textSize="24sp"
+    android:fontFamily="sans-serif-condensed-medium"
+    android:textColor="#1DB584"
+    android:maxLines="1" />
+
+  <TextView
+    android:id="@+id/widget_status"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="2dp"
+    android:text="@string/widget_hint"
+    android:textSize="11sp"
+    android:textColor="#8A94A6"
+    android:maxLines="1"
+    android:ellipsize="end" />
+</LinearLayout>

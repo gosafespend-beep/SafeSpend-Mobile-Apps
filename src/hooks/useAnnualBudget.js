@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll, allRows } from '../lib/query';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -18,7 +19,7 @@ export function useAnnualBudget(year) {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [data, setData] = useState(null);
+  const [data, setData] = useKept(`${user?.id}:annual:${year}:${settings.currency}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -98,7 +99,7 @@ export function useAnnualBudget(year) {
         totalYearBudget, totalYearActual, totalYearIncome, totalYearExpenses,
       });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [user, year, settings.currency, convert]);
+  }, [user, year, settings.currency, convert, setData]);
 
   useEffect(() => { load(); }, [load, tick]);
 

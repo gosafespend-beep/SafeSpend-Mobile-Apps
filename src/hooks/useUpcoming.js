@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll, allRows } from '../lib/query';
 import { toLocalISODate, daysUntil } from '../lib/date';
+import { useKept } from '../lib/kept';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -29,7 +30,7 @@ export function useUpcoming(year, month) {
   const uid = user?.id;
   const billState = useBills(year, month);
   const ruleState = useRecurring();
-  const [extra, setExtra] = useState(null);
+  const [extra, setExtra] = useKept(`${user?.id}:upcoming:${year}-${month}`);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   const key = `${year}-${month}`;
@@ -59,7 +60,7 @@ export function useUpcoming(year, month) {
         trail: (trail.data || []).map((e) => expenseRow(e, opts)),
       });
     } catch (e) { setError(e); } finally { setLoading(false); }
-  }, [uid, year, month, key]);
+  }, [uid, year, month, key, setExtra]);
 
   useEffect(() => { load(); }, [load, tick]);
 

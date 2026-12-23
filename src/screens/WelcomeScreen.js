@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, Pressable, ScrollView, Animated } from 'react-native';
+import { KeyboardRoom } from '../components/KeyboardRoom';
 import Mascot from '../components/Mascot';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,6 +13,7 @@ import { guessCurrency } from '../lib/locale';
 import { currencyForCountry } from '../lib/regions';
 import { useRegion } from '../contexts/RegionContext';
 import { track } from '../lib/analytics';
+import { useBackButton } from '../hooks/useBackButton';
 
 
 // Persisted so the app never shows this pre-auth flow twice, and so the
@@ -92,6 +94,7 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
 
   const next = () => setStep((n) => Math.min(n + 1, STEPS.length - 1));
   const back = () => { if (pickingCurrency) setPickingCurrency(false); else setStep((n) => n - 1); };
+  useBackButton(() => { if (step === 0 && !pickingCurrency) return false; back(); return true; });
   const toggle = (key) => setIntents((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   const name = STEPS[step];
 
@@ -103,7 +106,7 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: c('bg'), paddingTop: topInset + 14, paddingBottom: insets.bottom + 16 }}>
+    <KeyboardRoom bottom={insets.bottom + 16} style={{ backgroundColor: c('bg'), paddingTop: topInset + 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 20 }}>
         {step > 0 ? (
           <Pressable onPress={back} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back" style={{ width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: c('surfaceSecondary') }}><Icon name="chevronLeft" size={20} color={c('fg')} /></Pressable>
@@ -123,7 +126,7 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
                 <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>I keep count, so you always know where you stand.</Text>
               </View>
             </View>
-            {heading('Know what you can spend', 'SafeSpend takes your money, sets aside your bills and savings, and shows you the rest.')}
+            {heading('Know what you can spend', 'It starts with what you have, sets aside your bills and savings, and shows you the rest.')}
             <View style={{ gap: 16 }}>
               {VALUE_PROPS.map((v) => (
                 <View key={v.text} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
@@ -161,7 +164,7 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
 
         {name === 'Currency' ? (
           <View>
-            {heading('Your currency', pickingCurrency ? 'Pick the one you use most. You can change it later.' : 'We guessed this from your phone.')}
+            {heading('Your currency', country && !pickingCurrency ? 'We guessed this from your phone.' : 'Pick the one you use most. You can change it later.')}
             {pickingCurrency ? <CurrencyList value={currency} onChange={(code) => { chooseCurrency(code); setPickingCurrency(false); }} /> : (
               <Pressable onPress={() => setPickingCurrency(true)} accessibilityRole="button" accessibilityLabel={`${selected.name}. Change it`} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, borderRadius: 14, borderWidth: 1.5, borderColor: c('primary'), backgroundColor: c('primary', 0.08) }, pressed && { opacity: 0.8 }]}>
                 <Text maxFontSizeMultiplier={1.2} style={[num(700), { fontSize: 28, minWidth: 46, textAlign: 'center', color: c('fg') }]}>{selected.symbol}</Text>
@@ -182,6 +185,6 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
         {/* On every step: someone coming back should not sit through the questions. */}
         <View style={{ alignItems: 'center' }}><LinkButton onPress={() => finish('signin')}>I already have an account</LinkButton></View>
       </View>
-    </View>
+    </KeyboardRoom>
   );
 }

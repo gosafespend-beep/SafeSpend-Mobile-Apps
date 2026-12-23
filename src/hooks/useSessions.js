@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { plainError } from '../lib/query';
 
 export function useSessions(active) {
   const [sessions, setSessions] = useState([]);
@@ -10,16 +11,16 @@ export function useSessions(active) {
     setLoading(true); setError(null);
     try {
       const { data, error: e } = await supabase.functions.invoke('list-sessions');
-      if (e || data?.error) setError(e?.message || data?.error || 'Could not load sessions');
+      if (e || data?.error) setError(plainError(e));
       else setSessions(data?.sessions || []);
-    } catch (err) { setError(err.message); } finally { setLoading(false); }
+    } catch (err) { setError(plainError(err)); } finally { setLoading(false); }
   }, []);
 
   useEffect(() => { if (active) load(); }, [active, load]);
 
   const revoke = useCallback(async (sessionId) => {
     const { data, error: e } = await supabase.functions.invoke('revoke-session', { body: { session_id: sessionId } });
-    if (e || data?.error) return { ok: false, error: e?.message || data?.error };
+    if (e || data?.error) return { ok: false, error: plainError(e) };
     await load();
     return { ok: true };
   }, [load]);

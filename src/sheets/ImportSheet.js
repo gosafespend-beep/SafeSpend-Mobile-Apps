@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useToast } from '../contexts/ToastContext';
 import { pickAndValidateBackup, importBackup } from '../lib/dataManagement';
+import { plainError } from '../lib/query';
 
 const LABELS = {
   accounts: 'Accounts', categories: 'Categories', income_categories: 'Income categories',
@@ -36,7 +37,7 @@ export default function ImportSheet({ open, onClose, bottomInset = 0 }) {
       const picked = await pickAndValidateBackup();
       if (picked) setPreview(picked);
       else if (!preview && onClose) onClose();
-    } catch (e) { setError(e.message); }
+    } catch (e) { setError(plainError(e, { other: 'That file could not be read. Is it a SafeSpend backup?' })); }
   };
   useEffect(() => { if (open) { setPreview(null); setMode('merge'); choose(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
