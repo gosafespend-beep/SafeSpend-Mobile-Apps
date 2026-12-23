@@ -1,7 +1,7 @@
 # SafeSpend — iOS Release Runbook
 
 iOS is built from **this folder** (Expo SDK 54 / RN 0.81 / New Architecture) via **EAS Build**
-(cloud Macs — no Mac needed). iPad support is **on** (`supportsTablet: true`).
+(cloud Macs — no Mac needed). The app is **iPhone-only** (`supportsTablet: false`), like the live version. Once a version with iPad support ships, Apple does not allow removing it.
 
 ## The core constraint
 Windows cannot generate or compile the iOS project. `ios/` is **not committed** — EAS runs
@@ -11,7 +11,7 @@ setup is declarative config (done) plus Apple-side account work (below).
 ---
 
 ## ✅ Phase 1 — Code & config (DONE, verified on Windows)
-- `app.json` iOS: `bundleIdentifier com.safespend.app`, `buildNumber "1"`, `supportsTablet true`,
+- `app.json` iOS: `bundleIdentifier com.safespend.app`, `buildNumber "1"`, `supportsTablet false`,
   `ITSAppUsesNonExemptEncryption: false` (skips the encryption questionnaire — app uses only
   exempt standard crypto: HTTPS + Keychain).
 - Permission strings come from Expo plugins: photos/camera (`expo-image-picker`), Face ID
@@ -50,7 +50,7 @@ setup is declarative config (done) plus Apple-side account work (below).
   Note: the bare `/privacy` and `/terms` paths 404 — use the full paths above in the listing.
 - **App Privacy** nutrition labels — declare financial data collection (Supabase), analytics,
   and any third-party (RevenueCat).
-- **Screenshots** — iPhone 6.9"/6.7" + 6.5", **and iPad** (12.9"/13") since iPad support is on.
+- **Screenshots** — iPhone 6.9"/6.7" + 6.5". No iPad set: the app is iPhone-only.
 - Age rating, category (Finance), **a demo login for reviewers** (finance apps get scrutiny),
   support URL, keywords.
 
