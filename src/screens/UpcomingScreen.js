@@ -14,6 +14,7 @@ import { money } from '../lib/format';
 import { formatDate, dayLabel, leadingBlanks, weekdayLabels, toLocalISODate } from '../lib/date';
 import { supabase } from '../lib/supabase';
 import { mustSucceed } from '../lib/query';
+import { nextDueFromToday } from '../lib/recurring';
 import { confirmDelete, tryWrite } from '../lib/confirm';
 import { useUpcoming } from '../hooks/useUpcoming';
 import { useAccounts } from '../hooks/useAccounts';
@@ -169,7 +170,9 @@ export default function UpcomingScreen({ onOpenTxn }) {
     title: `Delete ${r.name}?`, message: 'It stops repeating. What was already recorded stays in Activity.',
     run: () => mustSucceed(supabase.from('recurring_transactions').delete().eq('id', r.id)),
   });
-  const pause = (r) => tryWrite(() => mustSucceed(supabase.from('recurring_transactions').update({ is_active: !r.isActive }).eq('id', r.id)));
+  const pause = (r) => tryWrite(() => mustSucceed(supabase.from('recurring_transactions').update(
+    r.isActive ? { is_active: false } : { is_active: true, next_due: nextDueFromToday(r.nextDue, r.frequency) },
+  ).eq('id', r.id)));
 
   const optionsFor = (i) => {
     if (!i) return [];

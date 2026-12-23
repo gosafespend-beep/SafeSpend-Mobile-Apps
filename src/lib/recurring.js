@@ -27,19 +27,49 @@ export function advanceDate(dateStr, freq) {
 }
 
 /**
+ * The web app used to make a repeating copy of every bill added there. The bill
+ * is already counted, and ticking it as paid records the expense, so the copy
+ * must not be counted, shown or recorded as well.
+ */
+export const isBillCopy = (r) => r.type === 'expense' && / \(Bill\)$/.test(r.description || '');
+
+/** The same for a debt's minimum payment, which recording a payment covers. It
+ *  still counts as money to come, because the debt itself does not. */
+export const isDebtCopy = (r) => r.type === 'expense' && / - Minimum Payment$/.test(r.description || '');
+
+/** The first due date that is not already behind us. What came and went while
+ *  an item was paused did not happen, so it carries on from here. */
+export function nextDueFromToday(nextDue, frequency, today = todayISO()) {
+  let next = String(nextDue).slice(0, 10);
+  for (let n = 0; next < today && n < 5000; n++) next = advanceDate(next, frequency);
+  return next;
+}
+
+/** Moves a due date on. False if something else already did, or it is refused. */
+async function moveDueDate(id, from, to, today) {
+  const { data, error } = await supabase.from('recurring_transactions')
+    .update({ next_due: to, last_processed: today }).eq('id', id).eq('next_due', from).select('id');
+  return !error && !!data?.length;
+}
+
+/**
  * Creates any recurring transactions that have come due, advancing each row's
  * next_due until it's in the future. Returns the number of transactions created.
- * Safe to call on every app open (idempotent via next_due/last_processed).
+ *
+ * The due date is moved on before each entry is made, and only if nothing else
+ * has moved it. The web app does the same (src/lib/dueRecurring.ts there), so
+ * with both open, whichever gets there first enters the item.
  */
 export async function processDueRecurring(userId) {
   const today = todayISO();
-  const { data: rows, error: readError } = await supabase
+  const { data: due, error: readError } = await supabase
     .from('recurring_transactions')
     .select('*')
     .eq('user_id', userId)
     .eq('is_active', true)
     .lte('next_due', today);
-  if (readError || !rows || rows.length === 0) return 0;
+  const rows = (due || []).filter((r) => !isBillCopy(r) && !isDebtCopy(r));
+  if (readError || rows.length === 0) return 0;
 
   // Historical-FX stamp for auto-posted rows: rates + account currencies fetched
   // once. Offline / missing rate → no stamp (readers fall back to live convert).
@@ -61,19 +91,20 @@ export async function processDueRecurring(userId) {
     let next = r.next_due;
     let guard = 0;
     while (next <= today && guard < 400) {
+      const after = advanceDate(next, r.frequency);
+      if (!(await moveDueDate(r.id, next, after, today))) break;
       const amt = Number(r.amount || 0);
       const row = r.type === 'income'
         ? { user_id: userId, amount: amt, source: r.category || r.description || 'Recurring', category: r.category || null, account_id: r.account_id, note: r.description || null, date: next, is_recurring: true, ...stamp(amt, r.account_id) }
         : { user_id: userId, amount: amt, category: r.category || r.description || 'Recurring', account_id: r.account_id, note: r.description || null, date: next, is_recurring: true, ...stamp(amt, r.account_id) };
       const { error } = await supabase.from(r.type === 'income' ? 'incomes' : 'expenses').insert(row);
-      if (error) break;
+      if (error) {
+        await moveDueDate(r.id, after, next, today); // not entered, so still due
+        break;
+      }
       created += 1;
-      next = advanceDate(next, r.frequency);
+      next = after;
       guard += 1;
-      // Move the date on after every entry. Doing it once at the end meant a
-      // dropped connection part-way through posted the same entries again.
-      const { error: moveError } = await supabase.from('recurring_transactions').update({ next_due: next, last_processed: today }).eq('id', r.id);
-      if (moveError) break;
     }
   }
   return created;
