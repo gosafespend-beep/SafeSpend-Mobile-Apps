@@ -193,7 +193,7 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
       <View style={{ flex: 1 }}>
         <Confetti trigger={celebrate} />
         <View style={{ padding: 24, paddingTop: 48, alignItems: 'center', gap: 14 }}>
-          <Mascot name="proud" height={150} />
+          <Mascot name="proud" height={150} win />
           <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>You’re all set</Text>
           <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center', lineHeight: 22, maxWidth: 300 }}>{trialForSelected ? `Your ${TRIAL_DAYS} free days have started. Everything is open.` : 'Everything is open. Thank you for supporting SafeSpend.'}</Text>
           <View style={{ alignSelf: 'stretch', marginTop: 10 }}>

@@ -25,6 +25,7 @@ import { addStandardCategories } from '../lib/onboardingSeed';
 import { advanceDate } from '../lib/recurring';
 import { enqueueInsert, isNetworkError } from '../lib/writeQueue';
 import { haptics } from '../lib/haptics';
+import { shouldFly } from '../lib/flight';
 import { useToast } from '../contexts/ToastContext';
 import ImportWizard from '../sheets/ImportWizard';
 
@@ -191,7 +192,10 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
     // Using a standard category is a good moment to give them the real list.
     if (!offline && type === 'expense' && !catData.expense.length) addStandardCategories(supabase, user.id).catch(() => {});
     if (offline) showToast('Saved on this phone. It will sync when you’re online.', { icon: 'check' });
-    else { haptics.success(); if (onSaved) onSaved(); }
+    else {
+      haptics.success();
+      if (onSaved) onSaved({ text: `${type === 'income' ? '+' : '-'}${money(value, { currency })}`, income: type === 'income', flies: shouldFly({ accountId, date, today: todayISO(), another }) });
+    }
     if (repeatFailed) showToast('Saved, but the monthly repeat wasn’t. Add it from Upcoming.', { icon: 'alertTriangle' });
     if (another) { clearEntry(); setCategory(''); setGuessed(false); setRound((n) => n + 1); }
     else if (onClose) onClose();

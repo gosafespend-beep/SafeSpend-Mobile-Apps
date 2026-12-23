@@ -154,8 +154,7 @@ describe('onboarding contract — feel', () => {
     expect(revealHaptic).toContain('haptics.impact()');
     expect(revealHaptic).not.toContain('haptics.success()');
 
-    // scene-shield is the celebratory render — grinning, coins in orbit. A
-    // shortfall must get the steady one instead.
+    // The safe mood cheers. A shortfall must get the steady one instead.
     const variant = screen.split(/\r?\n/).find((l) => l.indexOf('const sceneVariant') === 0 || l.includes('sceneVariant ='));
     expect(variant).toBeTruthy();
     expect(variant).toContain("'danger'");
@@ -174,25 +173,29 @@ describe('onboarding — mascot', () => {
   const scene = src('components/OnboardingScene.js');
   const assetDir = path.resolve(__dirname, '..', '..', '..', 'assets', 'mascot');
 
-  it('ships an image for every screen the flow can reach', () => {
-    const referenced = [...scene.matchAll(/mascot\/([a-z-]+)\.png/g)].map((m) => m[1]);
-    expect(referenced.length).toBeGreaterThanOrEqual(contract.STEPS_FULL.length);
+  const parts = src('components/tally/parts.js');
+
+  it('ships every picture the character is made of', () => {
+    const referenced = [...parts.matchAll(/mascot\/([a-z/-]+)\.png/g)].map((m) => m[1]);
+    expect(referenced.length).toBeGreaterThan(30);
     new Set(referenced).forEach((name) => {
       expect(fs.existsSync(path.join(assetDir, `${name}.png`))).toBe(true);
     });
   });
 
   it('covers every step id, so no screen silently loses its picture', () => {
-    const mapped = new Set([...scene.matchAll(/'?([a-z-]+)'?:\s*require/g)].map((m) => m[1]));
+    const art = scene.slice(scene.indexOf('const ART'), scene.indexOf('};'));
+    const mapped = new Map([...art.matchAll(/'?([a-z-]+)'?: '([a-z]+)'/g)].map((m) => [m[1], m[2]]));
     sequence.STEP_DEFS.forEach((s) => {
       // 'reveal' resolves through the state map instead, by design.
       if (s.id === 'reveal') return;
       expect(mapped.has(s.id)).toBe(true);
+      expect(parts).toContain(`  ${mapped.get(s.id)}: {`);
     });
   });
 
   it('uses PNG, not WebP', () => {
-    expect(scene).not.toMatch(/\.webp/);
+    expect(scene + parts).not.toMatch(/\.webp/);
   });
 });
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, Pressable } from 'react-native';
+import { FlowList } from '../components/motion';
 import { c, ff, num } from '../theme/tokens';
 import { ProgressBar, SectionHeader, Button, Badge, LinkButton, MenuButton } from '../components';
 import { Hero, HeroAmount } from '../components/Hero';
@@ -84,28 +85,30 @@ export default function DebtScreen({ onOpen }) {
       ) : null}
 
       {empty ? null : <SectionHeader title="Your debts" action={<LinkButton icon="plus" onPress={() => open('form')}>Add a debt</LinkButton>} />}
-      {ordered.map((d) => {
-        const m = (n) => money(n, { currency: d.currency, cents: false });
-        const share = d.nativeStarting > 0 ? ((d.nativeStarting - d.nativeCurrent) / d.nativeStarting) * 100 : 0;
-        const first = owing.length > 1 && d.id === owing[0].id;
-        const clear = d.nativeCurrent <= 0;
-        return (
-          <View key={d.id} style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: first ? c('primary', 0.6) : c('border'), borderRadius: 14, padding: 14, gap: 10 }}>
-            {first ? <Badge variant="primary">Put extra money here</Badge> : null}
-            <Pressable onPress={() => onOpen && onOpen(d)} accessible={false} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10 }, pressed && { opacity: 0.7 }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{d.name}</Text>
-                <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{[`${d.apr}% a year`, d.nativeMin > 0 ? `${m(d.nativeMin)} a month` : null].filter(Boolean).join(' · ')}</Text>
-              </View>
-              <Text style={[num(600), { fontSize: 15, color: clear ? c('income') : c('fg') }]}>{m(d.nativeCurrent)}</Text>
-              <MenuButton onPress={() => setMenu(d)} label={`Options for ${d.name}`} />
-            </Pressable>
-            <ProgressBar value={share} color={c('income')} />
-            <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: d.payoff?.never ? c('expense') : c('fgMuted') }}>{payoffText(d)}</Text>
-            {clear ? null : <Button block size="sm" variant="secondary" icon="plus" onPress={() => open('pay', d)}>Add a payment</Button>}
-          </View>
-        );
-      })}
+      <FlowList gap={12}>
+        {ordered.map((d) => {
+          const m = (n) => money(n, { currency: d.currency, cents: false });
+          const share = d.nativeStarting > 0 ? ((d.nativeStarting - d.nativeCurrent) / d.nativeStarting) * 100 : 0;
+          const first = owing.length > 1 && d.id === owing[0].id;
+          const clear = d.nativeCurrent <= 0;
+          return (
+            <View key={d.id} style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: first ? c('primary', 0.6) : c('border'), borderRadius: 14, padding: 14, gap: 10 }}>
+              {first ? <Badge variant="primary">Put extra money here</Badge> : null}
+              <Pressable onPress={() => onOpen && onOpen(d)} accessible={false} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10 }, pressed && { opacity: 0.7 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{d.name}</Text>
+                  <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{[`${d.apr}% a year`, d.nativeMin > 0 ? `${m(d.nativeMin)} a month` : null].filter(Boolean).join(' · ')}</Text>
+                </View>
+                <Text style={[num(600), { fontSize: 15, color: clear ? c('income') : c('fg') }]}>{m(d.nativeCurrent)}</Text>
+                <MenuButton onPress={() => setMenu(d)} label={`Options for ${d.name}`} />
+              </Pressable>
+              <ProgressBar value={share} color={c('income')} />
+              <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: d.payoff?.never ? c('expense') : c('fgMuted') }}>{payoffText(d)}</Text>
+              {clear ? null : <Button block size="sm" variant="secondary" icon="plus" onPress={() => open('pay', d)}>Add a payment</Button>}
+            </View>
+          );
+        })}
+      </FlowList>
 
       <AddDebtSheet open={sheet?.kind === 'form'} editing={sheet?.debt || null} onClose={() => setSheet(null)} />
       <PaymentSheet open={sheet?.kind === 'pay'} debt={sheet?.debt} onClose={() => setSheet(null)} />

@@ -22,6 +22,7 @@ import { useEntitlement } from '../contexts/EntitlementContext';
 import { useToast } from '../contexts/ToastContext';
 import TransactionEditSheet from '../sheets/TransactionEditSheet';
 import { bumpRefresh } from '../contexts/RefreshContext';
+import { FlowItem } from '../components/motion';
 
 const CHIPS = [['All', 'Everything'], ['Expenses', 'Money out'], ['Income', 'Money in']];
 const ACTION_W = 72;
@@ -56,6 +57,8 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = async () => { setRefreshing(true); await reload(); setRefreshing(false); };
   const [hiddenIds, setHiddenIds] = useState(() => new Set());
+  const [foldingIds, setFoldingIds] = useState(() => new Set()); // deleted, and still closing up
+  const seen = useRef({ list: null, ids: new Set() }); // what this list showed last, to tell new rows apart
   const pendingRef = useRef(new Map()); // id → { timer, txn }
   const rowRefs = useRef(new Map()); // id → Swipeable
 
@@ -85,10 +88,15 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     }
   }, [commitDelete]);
 
+  const folded = (id) => {
+    setHiddenIds((prev) => new Set(prev).add(id));
+    setFoldingIds((prev) => { const n = new Set(prev); n.delete(id); return n; });
+  };
+
   const softDelete = (t) => {
     rowRefs.current.get(t.id)?.close();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    setHiddenIds((prev) => new Set(prev).add(t.id));
+    setFoldingIds((prev) => new Set(prev).add(t.id));
     const timer = setTimeout(() => commitDelete(t.id), 4000);
     pendingRef.current.set(t.id, { timer, txn: t });
     show(`${t.label} deleted`, {
@@ -97,7 +105,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
       onAction: () => {
         const entry = pendingRef.current.get(t.id);
         if (entry) { clearTimeout(entry.timer); pendingRef.current.delete(t.id); }
-        setHiddenIds((prev) => { const n = new Set(prev); n.delete(t.id); return n; });
+        [setHiddenIds, setFoldingIds].forEach((set) => set((prev) => { const n = new Set(prev); n.delete(t.id); return n; }));
       },
     });
   };
@@ -112,6 +120,9 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
   const { items, stickyIndices } = useMemo(() => {
     const out = [];
     const sticky = [];
+    const list = `${filter}|${periodLabel}`;
+    const before = loaded && seen.current.list === list ? seen.current.ids : null;
+    const ids = new Set();
     days.forEach((day) => {
       const visible = day.items.filter((t) => !hiddenIds.has(t.id));
       if (!visible.length) return;
@@ -124,24 +135,28 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
         { in: 0, out: 0 }
       );
       sticky.push(out.length);
-      out.push({ kind: 'header', key: `h-${day.date}`, label: day.label, total });
+      out.push({ kind: 'header', key: `h-${day.date}`, label: day.label, total, leaving: visible.every((t) => foldingIds.has(t.id)) });
       visible.forEach((t, i) => {
-        out.push({ kind: 'txn', key: t.id, txn: t, first: i === 0, last: i === visible.length - 1 });
+        ids.add(t.id);
+        out.push({ kind: 'txn', key: t.id, txn: t, first: i === 0, last: i === visible.length - 1, leaving: foldingIds.has(t.id), fresh: !!before && !before.has(t.id) });
       });
     });
+    if (loaded) seen.current = { list, ids };
     return { items: out, stickyIndices: sticky };
-  }, [days, hiddenIds]);
+  }, [days, hiddenIds, foldingIds]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const renderItem = ({ item }) => {
     if (item.kind === 'header') {
       return (
-        <View style={{ backgroundColor: c('bg'), paddingHorizontal: 18, paddingTop: 14, paddingBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-          <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>{item.label}</Text>
-          <Text style={[num(500), { fontSize: 13, color: c('fgMuted') }]}>
-            {item.total.in > 0 ? <Text style={{ color: c('income') }}>{`${m(item.total.in, true)}  `}</Text> : null}
-            {item.total.out > 0 ? `-${m(item.total.out)}` : null}
-          </Text>
-        </View>
+        <FlowItem id={item.key} leaving={item.leaving}>
+          <View style={{ backgroundColor: c('bg'), paddingHorizontal: 18, paddingTop: 14, paddingBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>{item.label}</Text>
+            <Text style={[num(500), { fontSize: 13, color: c('fgMuted') }]}>
+              {item.total.in > 0 ? <Text style={{ color: c('income') }}>{`${m(item.total.in, true)}  `}</Text> : null}
+              {item.total.out > 0 ? `-${m(item.total.out)}` : null}
+            </Text>
+          </View>
+        </FlowItem>
       );
     }
     const t = item.txn;
@@ -150,44 +165,46 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     const subtitle = [t.cat !== t.label ? t.cat : null, t.time].filter(Boolean).join(' · ');
     return (
       <View style={{ marginHorizontal: 14 }}>
-        <Swipeable
-          ref={(ref) => { if (ref) rowRefs.current.set(t.id, ref); else rowRefs.current.delete(t.id); }}
-          overshootRight={false}
-          friction={2}
-          rightThreshold={36}
-          renderRightActions={() => (
-            <View style={{ flexDirection: 'row', borderTopRightRadius: item.first ? R.card : 0, borderBottomRightRadius: item.last ? R.card : 0, overflow: 'hidden', marginLeft: -R.card }}>
-              <RowAction icon="pencil" label="Edit" color={c('primary')} onPress={() => openEdit(t)} />
-              <RowAction icon="trash" label="Delete" color={c('expense')} onPress={() => softDelete(t)} />
-            </View>
-          )}
-        >
-          <Pressable
-            onPress={() => onOpenTxn && onOpenTxn(t)}
-            accessible={false}
-            style={({ pressed }) => [
-              {
-                flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, minHeight: 56,
-                backgroundColor: pressed ? c('surfaceHover') : c('surface'),
-                borderColor: c('border'), borderLeftWidth: 1, borderRightWidth: 1,
-                borderTopWidth: item.first ? 1 : 0, borderBottomWidth: item.last ? 1 : 1,
-                borderBottomColor: item.last ? c('border') : c('border', 0.4),
-                borderTopLeftRadius: item.first ? R.card : 0, borderTopRightRadius: item.first ? R.card : 0,
-                borderBottomLeftRadius: item.last ? R.card : 0, borderBottomRightRadius: item.last ? R.card : 0,
-              },
-            ]}
+        <FlowItem id={t.id} fresh={item.fresh} leaving={item.leaving} onGone={() => folded(t.id)}>
+          <Swipeable
+            ref={(ref) => { if (ref) rowRefs.current.set(t.id, ref); else rowRefs.current.delete(t.id); }}
+            overshootRight={false}
+            friction={2}
+            rightThreshold={36}
+            renderRightActions={() => (
+              <View style={{ flexDirection: 'row', borderTopRightRadius: item.first ? R.card : 0, borderBottomRightRadius: item.last ? R.card : 0, overflow: 'hidden', marginLeft: -R.card }}>
+                <RowAction icon="pencil" label="Edit" color={c('primary')} onPress={() => openEdit(t)} />
+                <RowAction icon="trash" label="Delete" color={c('expense')} onPress={() => softDelete(t)} />
+              </View>
+            )}
           >
-            <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(iconColor, 0.15), alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={t.icon} size={17} color={iconColor} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{t.label}</Text>
-              {subtitle ? <Text numberOfLines={1} style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{subtitle}</Text> : null}
-            </View>
-            <Text style={[num(600), { fontSize: 15, color: income ? c('income') : c('fg') }]}>{`${income ? '+' : '-'}${mt(t)}`}</Text>
-            <MenuButton onPress={() => setMenuTxn(t)} label={`Options for ${t.label}`} />
-          </Pressable>
-        </Swipeable>
+            <Pressable
+              onPress={() => onOpenTxn && onOpenTxn(t)}
+              accessible={false}
+              style={({ pressed }) => [
+                {
+                  flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, minHeight: 56,
+                  backgroundColor: pressed ? c('surfaceHover') : c('surface'),
+                  borderColor: c('border'), borderLeftWidth: 1, borderRightWidth: 1,
+                  borderTopWidth: item.first ? 1 : 0, borderBottomWidth: item.last ? 1 : 1,
+                  borderBottomColor: item.last ? c('border') : c('border', 0.4),
+                  borderTopLeftRadius: item.first ? R.card : 0, borderTopRightRadius: item.first ? R.card : 0,
+                  borderBottomLeftRadius: item.last ? R.card : 0, borderBottomRightRadius: item.last ? R.card : 0,
+                },
+              ]}
+            >
+              <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(iconColor, 0.15), alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name={t.icon} size={17} color={iconColor} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{t.label}</Text>
+                {subtitle ? <Text numberOfLines={1} style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{subtitle}</Text> : null}
+              </View>
+              <Text style={[num(600), { fontSize: 15, color: income ? c('income') : c('fg') }]}>{`${income ? '+' : '-'}${mt(t)}`}</Text>
+              <MenuButton onPress={() => setMenuTxn(t)} label={`Options for ${t.label}`} />
+            </Pressable>
+          </Swipeable>
+        </FlowItem>
       </View>
     );
   };

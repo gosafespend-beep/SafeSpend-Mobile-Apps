@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { c, ff, shadow } from '../theme/tokens';
 import { Icon } from '../components';
+import Mascot from '../components/Mascot';
 
 const ToastContext = createContext({ show: () => {} });
 
@@ -27,9 +28,9 @@ export function ToastProvider({ children }) {
     Animated.timing(anim, { toValue: 0, duration: 160, useNativeDriver: true }).start(() => setToast(null));
   }, [anim]);
 
-  const show = useCallback((message, { icon = 'check', action, onAction, duration = 2600 } = {}) => {
+  const show = useCallback((message, { icon = 'check', mascot, action, onAction, duration = 2600 } = {}) => {
     clearTimeout(hideTimer.current);
-    setToast({ message, icon, action, onAction });
+    setToast({ message, icon, mascot, action, onAction, id: Date.now() });
     // Something half-saved should not feel like a success.
     const kind = icon === 'alertTriangle' ? 'Warning' : 'Success';
     Haptics.notificationAsync(Haptics.NotificationFeedbackType[kind]).catch(() => {});
@@ -59,6 +60,8 @@ export function ToastProvider({ children }) {
             transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
           }}
         >
+          {/* Standing on the message, for a real win. */}
+          {toast.mascot ? <Mascot key={toast.id} name={toast.mascot} height={104} win style={{ alignSelf: 'center', marginBottom: -7, zIndex: 1 }} /> : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 13, backgroundColor: c('surfaceElevated'), borderWidth: 1, borderColor: c('border'), ...shadow(3) }}>
             <View style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: c(tone, 0.16), alignItems: 'center', justifyContent: 'center' }}>
               <Icon name={toast.icon} size={14} color={c(tone)} stroke={2.4} />

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text } from 'react-native';
+import { FlowList } from '../components/motion';
 import { c, ff } from '../theme/tokens';
 import { Card, Sparkline, SectionHeader, LinkButton, ListRow } from '../components';
 import { Hero, HeroAmount, Facts } from '../components/Hero';
@@ -21,7 +22,7 @@ const catLabel = (list, v) => list.find((x) => x.value === v)?.label || v;
 function Rows({ rows, empty }) {
   return (
     <Card padded={false}>
-      {rows.length ? rows.map((r, i) => <ListRow {...r} key={r.id} last={i === rows.length - 1} />)
+      {rows.length ? <FlowList>{rows.map((r, i) => <ListRow {...r} key={r.id} last={i === rows.length - 1} />)}</FlowList>
         : <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), padding: 16 }}>{empty}</Text>}
     </Card>
   );

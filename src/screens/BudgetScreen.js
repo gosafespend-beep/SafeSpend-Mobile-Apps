@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, Alert } from 'react-native';
+import { FlowList } from '../components/motion';
 import { c, hsl, ff, numText } from '../theme/tokens';
 import { ProgressBar, SectionHeader, Icon, Toggle, Card, Button, LinkButton } from '../components';
 import { Hero, HeroAmount, Facts } from '../components/Hero';
@@ -97,30 +98,32 @@ export default function BudgetScreen() {
 
       {cats.length ? <SectionHeader title="By category" action={<LinkButton icon="plus" onPress={() => open(null)}>Add a budget</LinkButton>} /> : null}
 
-      {cats.map((k) => {
-        const pct = k.limit > 0 ? Math.round((k.spent / k.limit) * 100) : k.spent > 0 ? 100 : 0;
-        const over = k.spent > k.limit;
-        const color = over ? c('expense') : pct > 80 ? c('warning') : hsl(k.color);
-        const rest = `${m0(Math.abs(k.limit - k.spent))} ${over ? 'over' : 'left'}`;
-        return (
-          <Pressable key={k.id} onPress={() => open(k)} accessibilityRole="button" accessibilityLabel={`${k.name}, ${rest}, ${pct}% used`} accessibilityHint="Change this budget" style={({ pressed }) => [{ backgroundColor: c('surface'), borderWidth: 1, borderColor: over ? c('expense', 0.4) : c('border'), borderRadius: 14, padding: 14, gap: 10 }, pressed && { backgroundColor: c('surfaceHover') }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: hsl(k.color, 0.16), alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name={k.icon} size={18} color={hsl(k.color)} />
+      <FlowList resetKey={label} gap={12}>
+        {cats.map((k) => {
+          const pct = k.limit > 0 ? Math.round((k.spent / k.limit) * 100) : k.spent > 0 ? 100 : 0;
+          const over = k.spent > k.limit;
+          const color = over ? c('expense') : pct > 80 ? c('warning') : hsl(k.color);
+          const rest = `${m0(Math.abs(k.limit - k.spent))} ${over ? 'over' : 'left'}`;
+          return (
+            <Pressable key={k.id} onPress={() => open(k)} accessibilityRole="button" accessibilityLabel={`${k.name}, ${rest}, ${pct}% used`} accessibilityHint="Change this budget" style={({ pressed }) => [{ backgroundColor: c('surface'), borderWidth: 1, borderColor: over ? c('expense', 0.4) : c('border'), borderRadius: 14, padding: 14, gap: 10 }, pressed && { backgroundColor: c('surfaceHover') }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: hsl(k.color, 0.16), alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name={k.icon} size={18} color={hsl(k.color)} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{k.name}</Text>
+                  <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{`${m0(k.spent)} of ${m0(k.limit)}`}</Text>
+                </View>
+                <Text style={[numText(rest), { fontSize: 15, color: over ? c('expense') : c('fg') }]}>{rest}</Text>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{k.name}</Text>
-                <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{`${m0(k.spent)} of ${m0(k.limit)}`}</Text>
-              </View>
-              <Text style={[numText(rest), { fontSize: 15, color: over ? c('expense') : c('fg') }]}>{rest}</Text>
-            </View>
-            <ProgressBar value={pct} color={color} />
-            {k.rollover ? (
-              <Text style={{ fontSize: 13, fontFamily: ff.reg, color: k.rollover > 0 ? c('income') : c('warning') }}>{k.rollover > 0 ? `Includes ${m0(k.rollover)} left from earlier months` : `${m0(-k.rollover)} taken off for earlier overspending`}</Text>
-            ) : null}
-          </Pressable>
-        );
-      })}
+              <ProgressBar value={pct} color={color} />
+              {k.rollover ? (
+                <Text style={{ fontSize: 13, fontFamily: ff.reg, color: k.rollover > 0 ? c('income') : c('warning') }}>{k.rollover > 0 ? `Includes ${m0(k.rollover)} left from earlier months` : `${m0(-k.rollover)} taken off for earlier overspending`}</Text>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </FlowList>
 
       {hasSpending || cats.length ? (
         <Button block variant="outline" icon="lightbulb" disabled={looking} onPress={suggest}>{looking ? 'Looking at your spending…' : 'Suggest budgets from my spending'}</Button>

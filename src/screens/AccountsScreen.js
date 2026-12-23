@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text } from 'react-native';
+import { FlowList } from '../components/motion';
 import { c, hsl, ff } from '../theme/tokens';
 import { SectionHeader, Button, Card, LinkButton, ListRow } from '../components';
 import { Hero, HeroAmount, Facts } from '../components/Hero';
@@ -62,16 +63,18 @@ export default function AccountsScreen({ onOpen }) {
 
       <SectionHeader title="Accounts" action={<LinkButton icon="plus" onPress={() => edit(null)}>Add an account</LinkButton>} />
       <Card padded={false}>
-        {accounts.map((a, i) => (
-          <ListRow
-            key={a.id} icon={a.icon} iconColor={hsl(a.color)} title={a.name}
-            subtitle={[typeLabel(a.type), a.currency !== settings.currency ? a.currency : null].filter(Boolean).join(' · ')}
-            right={money(a.credit ? Math.abs(a.balance) : a.balance, { currency: a.currency })}
-            rightSub={a.credit ? (a.balance < 0 ? 'paid ahead' : 'owed') : undefined}
-            accent={!a.credit && a.balance < 0 ? 'problem' : undefined}
-            onPress={() => onOpen && onOpen(a)} menu={() => setMenu(a)} last={i === accounts.length - 1}
-          />
-        ))}
+        <FlowList>
+          {accounts.map((a, i) => (
+            <ListRow
+              key={a.id} icon={a.icon} iconColor={hsl(a.color)} title={a.name}
+              subtitle={[typeLabel(a.type), a.currency !== settings.currency ? a.currency : null].filter(Boolean).join(' · ')}
+              right={money(a.credit ? Math.abs(a.balance) : a.balance, { currency: a.currency })}
+              rightSub={a.credit ? (a.balance < 0 ? 'paid ahead' : 'owed') : undefined}
+              accent={!a.credit && a.balance < 0 ? 'problem' : undefined}
+              onPress={() => onOpen && onOpen(a)} menu={() => setMenu(a)} last={i === accounts.length - 1}
+            />
+          ))}
+        </FlowList>
       </Card>
 
       {accounts.length > 1 ? <Button block variant="outline" icon="arrowUpDown" onPress={() => requireWrite('transfer', () => setSheet('transfer'))}>Move money between accounts</Button> : null}

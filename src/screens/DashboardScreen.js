@@ -6,6 +6,7 @@ import { StatCard, Card, ProgressBar, Donut, Badge, Icon, Button, LinkButton, Li
 import { Hero, HeroAmount } from '../components/Hero';
 import { TxnRow } from '../components/TxnRow';
 import { Reveal } from '../components/motion';
+import { setFlightTarget, untilLanding } from '../lib/flight';
 import { InsightsCard } from '../components/InsightsCard';
 import Mascot from '../components/Mascot';
 import { ErrorState } from '../components/ErrorState';
@@ -71,9 +72,9 @@ function SetupCard({ steps, onDismiss }) {
 }
 
 const STATUS = {
-  safe: { tone: 'primary', badge: 'income', label: 'Comfortable' },
-  caution: { tone: 'warning', badge: 'warning', label: 'Careful' },
-  danger: { tone: 'expense', badge: 'expense', label: 'Short' },
+  safe: { tone: 'primary', badge: 'income', label: 'Comfortable', mascot: 'safe' },
+  caution: { tone: 'warning', badge: 'warning', label: 'Careful', mascot: 'caution' },
+  danger: { tone: 'expense', badge: 'expense', label: 'Short', mascot: 'steady' },
 };
 
 /** The number people open the app for. Tapping it shows the sum behind it. */
@@ -81,7 +82,7 @@ function SafeToSpend({ available, approx, m, onOpen, onAddAccount }) {
   if (available.status === 'new') {
     return (
       <Hero style={{ alignItems: 'center', gap: 8 }}>
-        <Mascot name="wallet" height={110} />
+        <Mascot name="hello" height={124} />
         <Text accessibilityRole="header" style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg'), textAlign: 'center' }}>Your Safe to Spend shows here</Text>
         <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>{`${available.statusMessage}.`}</Text>
         <Button icon="plus" onPress={onAddAccount} style={{ alignSelf: 'center', marginTop: 4 }}>Add my balance</Button>
@@ -97,12 +98,19 @@ function SafeToSpend({ available, approx, m, onOpen, onAddAccount }) {
           <Text style={{ flexShrink: 1, fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>Safe to Spend</Text>
           <Badge variant={s.badge}>{s.label}</Badge>
         </View>
-        <HeroAmount value={available.availableToSpend} format={(n) => `${approx}${m(n)}`} color={c(s.tone)} size={40} />
-        <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.med, color: c('fg'), marginTop: 4 }}>
-          {available.dailySafe > 0 ? `${m(available.dailySafe)} a day for ${available.daysRemaining} day${available.daysRemaining === 1 ? '' : 's'}` : available.statusMessage}
-        </Text>
-        {available.dailySafe > 0 ? <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{available.statusMessage}</Text> : null}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: c('border') }}>
+        <View ref={setFlightTarget} collapsable={false}>
+          <HeroAmount value={available.availableToSpend} format={(n) => `${approx}${m(n)}`} color={c(s.tone)} size={40} wait={untilLanding} />
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+          <View style={{ flex: 1, alignSelf: 'center' }}>
+            <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.med, color: c('fg'), marginTop: 4 }}>
+              {available.dailySafe > 0 ? `${m(available.dailySafe)} a day for ${available.daysRemaining} day${available.daysRemaining === 1 ? '' : 's'}` : available.statusMessage}
+            </Text>
+            {available.dailySafe > 0 ? <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{available.statusMessage}</Text> : null}
+          </View>
+          <Mascot name={s.mascot} height={88} watch />
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: c('border') }}>
           <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.semi, color: c('primary') }}>How this is worked out</Text>
           <Icon name="chevronRight" size={16} color={c('primary')} />
         </View>

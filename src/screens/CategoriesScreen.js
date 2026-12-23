@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text } from 'react-native';
+import { FlowList } from '../components/motion';
 import { c, hsl, ff } from '../theme/tokens';
 import { Card, Button, ListRow } from '../components';
 import { Segmented } from '../components/Segmented';
@@ -41,11 +42,13 @@ export default function CategoriesScreen() {
       ) : (
         <>
           <Card padded={false}>
-            {cats.map((k, i) => (
-              <ListRow key={k.id} icon={k.icon} iconColor={hsl(k.color)} title={k.name}
-                subtitle={tab === 'expense' ? `${k.isNeed ? 'Need' : 'Want'} · ${usedText(k.count)}` : usedText(k.count)}
-                onPress={() => open(k)} menu={() => setMenu(k)} last={i === cats.length - 1} />
-            ))}
+            <FlowList resetKey={tab}>
+              {cats.map((k, i) => (
+                <ListRow key={k.id} icon={k.icon} iconColor={hsl(k.color)} title={k.name}
+                  subtitle={tab === 'expense' ? `${k.isNeed ? 'Need' : 'Want'} · ${usedText(k.count)}` : usedText(k.count)}
+                  onPress={() => open(k)} menu={() => setMenu(k)} last={i === cats.length - 1} />
+              ))}
+            </FlowList>
           </Card>
           <Button block variant="outline" icon="plus" onPress={() => open()}>{tab === 'income' ? 'Add a source' : 'Add a category'}</Button>
           {tab === 'expense' ? <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), textAlign: 'center' }}>Needs and wants are compared in Reports.</Text> : null}

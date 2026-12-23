@@ -62,7 +62,7 @@ export default function SafeToSpendScreen({ onNavigate }) {
           <View style={{ flex: 1 }}>
             <HeroAmount label="Safe to Spend until the end of the month" value={a.availableToSpend} format={(n) => `${approx}${m(n)}`} color={tone} note={a.statusMessage} />
           </View>
-          {a.status === 'danger' || a.status === 'caution' ? <Mascot name={a.status === 'danger' ? 'steady' : 'caution'} height={84} style={{ width: 84 }} /> : null}
+          {a.status === 'danger' || a.status === 'caution' ? <Mascot name={a.status === 'danger' ? 'steady' : 'caution'} height={92} /> : null}
         </View>
       </Hero>
 
