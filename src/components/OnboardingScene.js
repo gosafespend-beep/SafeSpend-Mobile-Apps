@@ -2,7 +2,7 @@ import React from 'react';
 import { View } from 'react-native';
 import Mascot from './Mascot';
 
-/** Tally, per onboarding screen: one scene per question. */
+/** The mascot, per onboarding screen: one scene per question. */
 const ART = {
   currency: 'globe',
   account: 'wallet',
@@ -16,9 +16,9 @@ const ART = {
  * The reveal, which is the one screen whose mood depends on the answer.
  *
  * Cheering at someone who has just been told they cannot cover the month is the
- * exact failure this set exists to prevent. `steady` is present without either
- * celebrating or panicking, and it is slate rather than a muted amber so it
- * cannot be confused with `caution` at a glance.
+ * exact failure this set exists to prevent. `steady` neither celebrates nor
+ * panics: it is curled up round the coin, so it cannot be taken for `caution`
+ * at a glance.
  */
 const STATE = { safe: 'safe', caution: 'caution', steady: 'steady' };
 
