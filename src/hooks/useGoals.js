@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import { queryAll } from '../lib/query';
 import { useKept } from '../lib/kept';
@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
+import { useGone, without } from '../lib/gone';
 import { normalizeIcon } from '../lib/icons';
 import { formatDate, parseLocalDate, daysUntil } from '../lib/date';
 
@@ -26,7 +27,8 @@ export function useGoals() {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [data, setData] = useKept(`${user?.id}:goals:${settings.currency}`);
+  const [all, setData] = useKept(`${user?.id}:goals:${settings.currency}`);
+  const gone = useGone();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const uid = user?.id;
@@ -60,15 +62,17 @@ export function useGoals() {
           linkedAccountName: acct[g.linked_account_id] || null,
         };
       });
-      setData({
-        goals,
-        totalCurrent: goals.reduce((s, g) => s + g.current, 0),
-        totalTarget: goals.reduce((s, g) => s + g.target, 0),
-      });
+      setData({ goals });
     } catch (e) { setError(e); } finally { setLoading(false); }
   }, [uid, convert, settings.currency, setData]);
 
   useEffect(() => { load(); }, [load, tick]);
+
+  const data = useMemo(() => {
+    if (!all) return all;
+    const goals = without(all.goals, gone);
+    return { goals, totalCurrent: goals.reduce((s, g) => s + g.current, 0), totalTarget: goals.reduce((s, g) => s + g.target, 0) };
+  }, [all, gone]);
 
   return { data, loading, error, reload: load };
 }

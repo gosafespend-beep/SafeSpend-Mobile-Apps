@@ -103,7 +103,7 @@ export default function ProfileScreen({ onReplayTour, onOpenSub }) {
   const runExport = async (fn) => {
     if (busy) return;
     setBusy(true);
-    try { await fn(user.id); } catch (e) { Alert.alert('Not exported', plainError(e)); }
+    try { await fn(user.id, settings.currency); } catch (e) { Alert.alert('Not exported', plainError(e)); }
     setBusy(false);
   };
 

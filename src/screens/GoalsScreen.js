@@ -20,12 +20,9 @@ import { useToast } from '../contexts/ToastContext';
 import { AddGoalSheet, ContributionSheet } from '../sheets/GoalSheets';
 
 export const deleteGoal = (g, done) => confirmDelete({
-  title: `Delete ${g.name}?`,
+  id: g.id, title: `Delete ${g.name}?`,
   message: 'The goal and its history go. Money you set aside for it counts as spendable again. This can’t be undone.',
-  run: async () => {
-    await mustSucceed(supabase.from('goal_contributions').delete().eq('goal_id', g.id));
-    await mustSucceed(supabase.from('savings_goals').delete().eq('id', g.id));
-  },
+  run: () => mustSucceed(supabase.from('savings_goals').delete().eq('id', g.id)), // its history goes with it
   done,
 });
 

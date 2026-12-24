@@ -13,6 +13,7 @@ import { formatDate } from '../lib/date';
 import { supabase } from '../lib/supabase';
 import { mustSucceed } from '../lib/query';
 import { confirmDelete } from '../lib/confirm';
+import { useGone, without } from '../lib/gone';
 import { deleteAccount } from './AccountsScreen';
 import { useEntitlement } from '../contexts/EntitlementContext';
 import { useAccounts } from '../hooks/useAccounts';
@@ -29,7 +30,8 @@ export default function AccountDetailScreen({ account, onOpenTxn, onClose }) {
   // edit, the balance here has to follow.
   const accounts = data?.accounts || [];
   const a = accounts.find((x) => x.id === account?.id) || (data ? null : account);
-  const { monthIn, monthOut, txns, loaded, error, reload } = useAccountActivity(account?.id);
+  const { monthIn, monthOut, txns: listed, loaded, error, reload } = useAccountActivity(account?.id);
+  const txns = without(listed, useGone());
   const [move, setMove] = useState(null); // the transfer whose menu is open
   const [sheet, setSheet] = useState(null); // 'deposit' | 'withdraw' | 'edit' | 'transfer' | 'menu'
   if (!a) return data ? <EmptyState icon="wallet" title="This account is gone" message="It was deleted, maybe on another device." /> : <ScreenSkeleton />;
@@ -83,7 +85,7 @@ export default function AccountDetailScreen({ account, onOpenTxn, onClose }) {
       ]} />
       <ActionSheet open={!!move} title={move?.label} subtitle={move ? `${m(move.amount)} · ${formatDate(move.date)}` : undefined} onClose={() => setMove(null)} options={move ? [
         { label: 'Delete this transfer', icon: 'trash', destructive: true, onPress: () => confirmDelete({
-          title: `Delete the transfer of ${m(move.amount)} on ${formatDate(move.date)}?`, message: `${a.name} and the other account go back to what they were before it. This can’t be undone.`,
+          id: move.id, title: `Delete the transfer of ${m(move.amount)} on ${formatDate(move.date)}?`, message: `${a.name} and the other account go back to what they were before it. This can’t be undone.`,
           run: () => mustSucceed(supabase.from('transfers').delete().eq('id', move.id.slice(2))),
         }) },
       ] : []} />

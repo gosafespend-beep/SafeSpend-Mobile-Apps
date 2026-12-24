@@ -13,6 +13,7 @@ import { ScreenSkeleton } from '../components/Skeleton';
 import { money } from '../lib/format';
 import { failureText } from '../lib/confirm';
 import { useBudget, suggestBudgets, applyAutoBudget } from '../hooks/useBudget';
+import { useBigText } from '../hooks/useBigText';
 import { usePeriod } from '../contexts/PeriodContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -45,6 +46,7 @@ function SuggestSheet({ rows, onClose, m0, current }) {
 }
 
 export default function BudgetScreen() {
+  const bigText = useBigText();
   const { data, error, reload } = useBudget();
   const { settings, setBudgetRollover } = useSettings();
   const { user } = useAuth();
@@ -104,6 +106,7 @@ export default function BudgetScreen() {
           const over = k.spent > k.limit;
           const color = over ? c('expense') : pct > 80 ? c('warning') : hsl(k.color);
           const rest = `${m0(Math.abs(k.limit - k.spent))} ${over ? 'over' : 'left'}`;
+          const figure = <Text style={[numText(rest), bigText && { marginTop: 4 }, { fontSize: 15, color: over ? c('expense') : c('fg') }]}>{rest}</Text>;
           return (
             <Pressable key={k.id} onPress={() => open(k)} accessibilityRole="button" accessibilityLabel={`${k.name}, ${rest}, ${pct}% used`} accessibilityHint="Change this budget" style={({ pressed }) => [{ backgroundColor: c('surface'), borderWidth: 1, borderColor: over ? c('expense', 0.4) : c('border'), borderRadius: 14, padding: 14, gap: 10 }, pressed && { backgroundColor: c('surfaceHover') }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -113,8 +116,9 @@ export default function BudgetScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>{k.name}</Text>
                   <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{`${m0(k.spent)} of ${m0(k.limit)}`}</Text>
+                  {bigText ? figure : null}
                 </View>
-                <Text style={[numText(rest), { fontSize: 15, color: over ? c('expense') : c('fg') }]}>{rest}</Text>
+                {bigText ? null : figure}
               </View>
               <ProgressBar value={pct} color={color} />
               {k.rollover ? (

@@ -32,7 +32,7 @@ export default function TransactionDetailScreen({ txn, onClose }) {
   const tone = income ? c('income') : t.color ? hsl(t.color) : c('primary');
   const [prefix, rawId] = String(t.id).split(/-(.+)/);
   const remove = () => confirmDelete({
-    title: `Delete ${t.label}?`, message: 'This can’t be undone.', done: onClose,
+    id: t.id, title: `Delete ${t.label}?`, message: 'This can’t be undone.', done: onClose,
     run: () => mustSucceed(supabase.from(prefix === 'i' ? 'incomes' : 'expenses').delete().eq('id', rawId)),
   });
 

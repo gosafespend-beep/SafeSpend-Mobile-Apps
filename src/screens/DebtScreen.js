@@ -21,11 +21,8 @@ import { useCelebration } from '../contexts/CelebrationContext';
 import { AddDebtSheet, PaymentSheet } from '../sheets/DebtSheets';
 
 export const deleteDebt = (d, done) => confirmDelete({
-  title: `Delete ${d.name}?`, message: 'The debt and its payment history are removed. This can’t be undone.',
-  run: async () => {
-    await mustSucceed(supabase.from('debt_payments').delete().eq('debt_id', d.id));
-    await mustSucceed(supabase.from('debts').delete().eq('id', d.id));
-  },
+  id: d.id, title: `Delete ${d.name}?`, message: 'The debt and its payment history are removed. This can’t be undone.',
+  run: () => mustSucceed(supabase.from('debts').delete().eq('id', d.id)), // its payments go with it
   done,
 });
 

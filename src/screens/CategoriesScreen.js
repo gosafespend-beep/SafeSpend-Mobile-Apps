@@ -11,6 +11,7 @@ import ActionSheet from '../components/ActionSheet';
 import { supabase } from '../lib/supabase';
 import { mustSucceed } from '../lib/query';
 import { confirmDelete } from '../lib/confirm';
+import { useGone, without } from '../lib/gone';
 import { useCategories } from '../hooks/useCategories';
 import { useEntitlement } from '../contexts/EntitlementContext';
 import CategorySheet from '../sheets/CategorySheet';
@@ -23,7 +24,7 @@ export default function CategoriesScreen() {
   const [menu, setMenu] = useState(null);
   const { data, loading, error, reload } = useCategories();
   const { requireWrite } = useEntitlement();
-  const cats = data[tab];
+  const cats = without(data[tab], useGone());
   const table = tab === 'income' ? 'income_categories' : 'categories';
   const open = (editing = null) => requireWrite('category', () => setSheet({ editing }));
 
@@ -59,7 +60,7 @@ export default function CategoriesScreen() {
       <ActionSheet open={!!menu} title={menu?.name} onClose={() => setMenu(null)} options={menu ? [
         { label: 'Edit', icon: 'pencil', onPress: () => open(menu) },
         { label: 'Delete', icon: 'trash', destructive: true, onPress: () => confirmDelete({
-          title: `Delete ${menu.name}?`,
+          id: menu.id, title: `Delete ${menu.name}?`,
           message: tab === 'expense' ? 'Past entries keep the name. Its budget is removed.' : 'Past entries keep the name.',
           run: () => mustSucceed(supabase.from(table).delete().eq('id', menu.id)),
         }) },
