@@ -9,7 +9,7 @@ import { toLocalISODate } from './date';
 import { parseAmount } from './amount';
 import { queryAll, mustSucceed, allRows, isNetworkError } from './query';
 import { fetchRates, convert as convertFx, toUsd } from './fx';
-import { csvCell } from './format';
+import { transactionsCsv } from './transactionsCsv';
 import { loadRules, applyRules } from './merchantRules';
 
 // Minimal base64 -> Uint8Array (RN has no Buffer/atob for binary uploads).
@@ -57,20 +57,14 @@ async function shareFile(filename, content, mime) {
 export async function exportJSON(userId) {
   const out = { app: 'SafeSpend', exportedAt: new Date().toISOString(), data: {} };
   for (const t of TABLES) out.data[t] = await fetchTable(t, userId);
-  return shareFile(`safespend-backup-${Date.now()}.json`, JSON.stringify(out, null, 2), 'application/json');
+  return shareFile(`safespend-backup-${toLocalISODate()}.json`, JSON.stringify(out, null, 2), 'application/json');
 }
 
 /** Export transactions (income + expense) as CSV and open the share sheet. */
-export async function exportTransactionsCSV(userId) {
-  const [exp, inc] = await Promise.all([fetchTable('expenses', userId), fetchTable('incomes', userId)]);
-  const rows = [
-    ['Date', 'Type', 'Amount', 'Category', 'Note'],
-    ...exp.map((e) => [e.date, 'Expense', e.amount, e.category || '', (e.note || '').replace(/"/g, "'")]),
-    ...inc.map((i) => [i.date, 'Income', i.amount, i.source || i.category || '', (i.note || '').replace(/"/g, "'")]),
-  ];
-  rows.sort((a, b) => (a[0] === 'Date' ? -1 : b[0] === 'Date' ? 1 : a[0] < b[0] ? 1 : -1));
-  const csv = rows.map((r) => r.map(csvCell).join(',')).join('\n');
-  return shareFile(`safespend-transactions-${Date.now()}.csv`, csv, 'text/csv');
+export async function exportTransactionsCSV(userId, currency) {
+  const [expenses, incomes, accounts, categories] = await Promise.all(['expenses', 'incomes', 'accounts', 'categories'].map((t) => fetchTable(t, userId)));
+  const csv = transactionsCsv({ expenses, incomes, accounts, categories, currency });
+  return shareFile(`safespend-transactions-${toLocalISODate()}.csv`, csv, 'text/csv');
 }
 
 /** Permanently delete all of the user's financial data (keeps the account/login). */
@@ -303,7 +297,7 @@ export async function readTransactionFile() {
     rows2d = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
   } else {
     const text = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.UTF8 });
-    rows2d = text.split(/\r?\n/).filter((l) => l.trim().length).map(parseCsvLine);
+    rows2d = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim().length).map(parseCsvLine);
   }
   rows2d = rows2d.filter((r) => Array.isArray(r) && r.some((cell) => String(cell ?? '').trim().length));
   if (rows2d.length < 2) throw new Error('The file has no data rows.');

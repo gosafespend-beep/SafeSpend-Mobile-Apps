@@ -17,6 +17,8 @@ import { mustSucceed } from '../lib/query';
 import { nextDueFromToday } from '../lib/recurring';
 import { splitByDone } from '../lib/billSchedule';
 import { confirmDelete, tryWrite } from '../lib/confirm';
+import { useGone, without } from '../lib/gone';
+import { useBigText } from '../hooks/useBigText';
 import { useUpcoming } from '../hooks/useUpcoming';
 import { useAccounts } from '../hooks/useAccounts';
 import { useSettings } from '../contexts/SettingsContext';
@@ -83,6 +85,8 @@ function Row({ item: saved, ticked, amount, last, onTick, onMenu }) {
   const bill = item.kind === 'bill';
   const paid = item.state === 'paid';
   const late = item.state === 'overdue';
+  const bigText = useBigText();
+  const figure = <Text style={[num(600), bigText && { marginTop: 4 }, { fontSize: 15, color: item.income ? c('income') : c('fg') }]}>{`${item.income ? '+' : ''}${amount}`}</Text>;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 60, paddingVertical: 8, paddingHorizontal: 14, borderBottomWidth: last ? 0 : 1, borderBottomColor: c('border', 0.5) }}>
       {bill ? <PaidWash paid={paid} /> : null}
@@ -98,8 +102,9 @@ function Row({ item: saved, ticked, amount, last, onTick, onMenu }) {
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }}>{item.name}</Text>
         <Text style={{ fontSize: 13, fontFamily: ff.reg, color: late ? c('expense') : c('fgMuted'), marginTop: 2 }}>{describe(item)}</Text>
+        {bigText ? figure : null}
       </View>
-      <Text style={[num(600), { fontSize: 15, color: item.income ? c('income') : c('fg') }]}>{`${item.income ? '+' : ''}${amount}`}</Text>
+      {bigText ? null : figure}
       <MenuButton onPress={onMenu} label={`Options for ${item.name}`} />
     </View>
   );
@@ -118,6 +123,7 @@ export default function UpcomingScreen({ onOpenTxn }) {
   const [sheet, setSheet] = useState(null); // { editing } | { initial }
   const [menu, setMenu] = useState(null);
   const [paying, setPaying] = useState(null);
+  const gone = useGone();
   // Shown as paid (or not) from the tap; the saved state takes over when it arrives.
   const [ticked, setTicked] = useState(() => new Map());
   // By date as well: next month's copy of the bill is a separate thing to pay.
@@ -137,10 +143,11 @@ export default function UpcomingScreen({ onOpenTxn }) {
   const move = (by) => { setDay(null); setAt((p) => { const d = new Date(p.year, p.month + by, 1); return { year: d.getFullYear(), month: d.getMonth() }; }); };
 
   const { days, behind } = useMemo(
-    () => splitByDone((data?.items || []).filter((i) => !day || i.date === day), day ? null : toLocalISODate()),
-    [data, day],
+    () => splitByDone((data?.items || []).filter((i) => (!day || i.date === day) && !gone.has(i.source?.id)), day ? null : toLocalISODate()),
+    [data, day, gone],
   );
 
+  const paused = without(data?.paused || [], gone);
   // Another month or day is another list, and should not animate as a change.
   const listId = `${data?.items?.[0]?.date?.slice(0, 7)}|${day}`;
 
@@ -167,11 +174,11 @@ export default function UpcomingScreen({ onOpenTxn }) {
   const add = (initial = null) => requireWrite('add_repeat', () => setSheet({ initial }));
   const edit = (kind, source) => requireWrite('edit_repeat', () => setSheet({ editing: { kind, source } }));
   const removeBill = (b) => confirmDelete({
-    title: `Delete ${b.name}?`, message: 'It stops appearing here. Payments you already recorded stay in Activity.',
+    id: b.id, title: `Delete ${b.name}?`, message: 'It stops appearing here. Payments you already recorded stay in Activity.',
     run: () => mustSucceed(supabase.from('bills').update({ is_active: false }).eq('id', b.id)),
   });
   const removeRule = (r) => confirmDelete({
-    title: `Delete ${r.name}?`, message: 'It stops repeating. What was already recorded stays in Activity.',
+    id: r.id, title: `Delete ${r.name}?`, message: 'It stops repeating. What was already recorded stays in Activity.',
     run: () => mustSucceed(supabase.from('recurring_transactions').delete().eq('id', r.id)),
   });
   const setPaused = (r, change) => tryWrite(() => mustSucceed(supabase.from('recurring_transactions').update(change).eq('id', r.id)));
@@ -239,12 +246,12 @@ export default function UpcomingScreen({ onOpenTxn }) {
           ))}
           </FlowList>
 
-          {data.paused.length ? (
+          {paused.length ? (
             <View>
               <SectionHeader title="Paused" />
               <Card padded={false}>
-                {data.paused.map((r, n) => (
-                  <ListRow key={r.id} icon="clock" title={r.name} subtitle="Not counted while paused" right={money(r.amount, { currency: r.currency })} last={n === data.paused.length - 1} menu={() => setMenu({ kind: 'rule', name: r.name, source: r })} />
+                {paused.map((r, n) => (
+                  <ListRow key={r.id} icon="clock" title={r.name} subtitle="Not counted while paused" right={money(r.amount, { currency: r.currency })} last={n === paused.length - 1} menu={() => setMenu({ kind: 'rule', name: r.name, source: r })} />
                 ))}
               </Card>
             </View>

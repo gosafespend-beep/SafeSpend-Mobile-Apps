@@ -24,6 +24,7 @@ import { useToast, UNDO_MS } from '../contexts/ToastContext';
 import TransactionEditSheet from '../sheets/TransactionEditSheet';
 import { bumpRefresh } from '../contexts/RefreshContext';
 import { FlowItem } from '../components/motion';
+import { useBigText } from '../hooks/useBigText';
 
 const CHIPS = [['All', 'Everything'], ['Expenses', 'Money out'], ['Income', 'Money in']];
 const ACTION_W = 72;
@@ -67,6 +68,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
   const { mode, label: periodLabel, isCurrent } = usePeriod();
   const { requireWrite } = useEntitlement();
   const { settings } = useSettings();
+  const bigText = useBigText();
   const { show } = useToast();
   const m = (n, sign) => money(n, { currency: settings.currency, sign });
   const [menuTxn, setMenuTxn] = useState(null);
@@ -187,6 +189,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     const income = t.type === 'income';
     const iconColor = t.color ? hsl(t.color) : income ? c('income') : c('fgMuted');
     const subtitle = t.cat !== t.label ? t.cat : t.time;
+    const amount = <Text style={[num(600), bigText && { marginTop: 4 }, { fontSize: 15, color: income ? c('income') : c('fg') }]}>{`${income ? '+' : '-'}${mt(t)}`}</Text>;
     return (
       <View style={{ marginHorizontal: 14 }}>
         <FlowItem id={t.id} fresh={item.fresh} leaving={item.leaving} onGone={() => folded(t.id)}>
@@ -225,8 +228,9 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={2}>{t.label}</Text>
                 {subtitle ? <Text numberOfLines={1} style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{subtitle}</Text> : null}
+                {bigText ? amount : null}
               </View>
-              <Text style={[num(600), { fontSize: 15, color: income ? c('income') : c('fg') }]}>{`${income ? '+' : '-'}${mt(t)}`}</Text>
+              {bigText ? null : amount}
               <MenuButton onPress={() => setMenuTxn(t)} label={`Options for ${t.label}`} />
             </Pressable>
           </Swipeable>

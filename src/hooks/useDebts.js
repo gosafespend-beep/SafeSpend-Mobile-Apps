@@ -7,6 +7,7 @@ import { useRefresh } from '../contexts/RefreshContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
 import { payoff } from '../lib/payoff';
+import { useGone, without } from '../lib/gone';
 
 /**
  * Active debts. `current`, `min` and `starting` are in the display currency for
@@ -17,7 +18,9 @@ export function useDebts(method = 'avalanche') {
   const { tick } = useRefresh();
   const { settings } = useSettings();
   const { convert } = useFx();
-  const [rows, setRows] = useKept(`${user?.id}:debts:${settings.currency}`);
+  const [all, setRows] = useKept(`${user?.id}:debts:${settings.currency}`);
+  const gone = useGone();
+  const rows = useMemo(() => without(all, gone), [all, gone]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const uid = user?.id;

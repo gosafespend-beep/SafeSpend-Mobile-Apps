@@ -8,6 +8,7 @@ import { c, hsl, alpha, ff, num, numText, R, shadow, glow, motion, TOK } from '.
 import { fabHidden } from '../lib/fabScroll';
 import { useAnimatedProgress, AnimatedNumber } from './motion';
 import { useReducedMotion } from '../hooks/useReducedMotion';
+import { useBigText } from '../hooks/useBigText';
 import { useMarkDirty } from './formDirty';
 import { useAutoFocus } from './KeyboardRoom';
 
@@ -253,7 +254,10 @@ export function LinkButton({ children, onPress, icon, tone, label, disabled }) {
 }
 
 /* ── LIST ROW ───────────────────────────────────────────────── */
-export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, accent, onPress, last, menu, stacked, accessibilityLabel }) {
+export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, accent, onPress, last, menu, stacked: asked, accessibilityLabel }) {
+  // Counts such as "4" always fit beside the name.
+  const bigText = useBigText();
+  const stacked = asked || (bigText && typeof right === 'string' && right.length > 5);
   // Money in is green. Ordinary spending is plain text: red is kept for things
   // that are actually wrong.
   const amtColor = accent === 'income' ? c('income') : accent === 'problem' ? c('expense') : c('fg');

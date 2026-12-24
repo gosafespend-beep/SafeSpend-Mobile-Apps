@@ -12,6 +12,7 @@ import { money } from '../lib/format';
 import { supabase } from '../lib/supabase';
 import { mustSucceed } from '../lib/query';
 import { confirmDelete } from '../lib/confirm';
+import { useGone, without } from '../lib/gone';
 import { typeLabel } from '../lib/accountTypes';
 import { useAccounts } from '../hooks/useAccounts';
 import { useSettings } from '../contexts/SettingsContext';
@@ -21,7 +22,7 @@ import AccountSheet from '../sheets/AccountSheet';
 import TransferSheet from '../sheets/TransferSheet';
 
 export const deleteAccount = (a, done) => confirmDelete({
-  title: `Delete ${a.name}?`,
+  id: a.id, title: `Delete ${a.name}?`,
   message: 'Its balance and transfers are removed. Spending and income stay in Activity, without an account. This can’t be undone.',
   run: () => mustSucceed(supabase.rpc('delete_account_cascade', { p_account_id: a.id })),
   done,
@@ -34,11 +35,13 @@ export default function AccountsScreen({ onOpen }) {
   const { requireWrite } = useEntitlement();
   const [sheet, setSheet] = useState(null); // { editing } | 'transfer'
   const [menu, setMenu] = useState(null);
+  const gone = useGone();
   const m = (n) => money(n, { currency: settings.currency });
 
   if (!data) return error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton />;
 
-  const { accounts, netAssets, netLiabs, netWorth, multiCurrency } = data;
+  const accounts = without(data.accounts, gone);
+  const { netAssets, netLiabs, netWorth, multiCurrency } = data;
   const approx = multiCurrency ? '≈ ' : '';
   // Millions of shillings beside a name leave the name no room. All rows change
   // together, so the amounts still line up.

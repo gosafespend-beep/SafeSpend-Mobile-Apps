@@ -79,7 +79,7 @@ export function Reveal({ children, delay = 0, y = 8, duration = motion.duration.
  */
 export function FlowItem({ id, fresh = false, leaving = false, onGone, gap = 0, children }) {
   const reduced = useReducedMotion();
-  const enter = useRef(new Animated.Value(fresh ? 0 : 1)).current;
+  const enter = useRef(new Animated.Value(fresh && !reduced ? 0 : 1)).current;
   const fold = useRef(new Animated.Value(1)).current;
   const height = useRef(0);
   const gone = useRef(onGone);

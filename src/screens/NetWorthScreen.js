@@ -11,6 +11,7 @@ import { money } from '../lib/format';
 import { supabase } from '../lib/supabase';
 import { mustSucceed } from '../lib/query';
 import { confirmDelete } from '../lib/confirm';
+import { useGone, without } from '../lib/gone';
 import { useNetWorth, ASSET_CATEGORIES, LIABILITY_CATEGORIES } from '../hooks/useNetWorth';
 import { useSettings } from '../contexts/SettingsContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
@@ -34,6 +35,7 @@ export default function NetWorthScreen({ onNavigate }) {
   const { requireWrite } = useEntitlement();
   const [sheet, setSheet] = useState(null); // { kind, editing }
   const [menu, setMenu] = useState(null); // { kind, item }
+  const gone = useGone();
   const m = (n) => money(n, { currency: settings.currency });
 
   if (!data) return error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton />;
@@ -58,21 +60,21 @@ export default function NetWorthScreen({ onNavigate }) {
       <SectionHeader title="What you own" action={<LinkButton icon="plus" onPress={() => open('asset')} label="Add something you own">Add</LinkButton>} />
       <Rows empty="Nothing here yet. Add savings elsewhere, property, a car or investments." rows={[
         accountAssets > 0 && { id: 'accounts', title: 'Accounts', subtitle: 'From your accounts here', right: m(accountAssets), onPress: go('accounts') },
-        ...assets.map(own('asset', ASSET_CATEGORIES)),
+        ...without(assets, gone).map(own('asset', ASSET_CATEGORIES)),
       ].filter(Boolean)} />
 
       <SectionHeader title="What you owe" action={<LinkButton icon="plus" onPress={() => open('liability')} label="Add something you owe">Add</LinkButton>} />
       <Rows empty="Nothing added. A loan you are paying down belongs in Debts, where you can follow it." rows={[
         accountLiabs > 0 && { id: 'cards', title: 'Credit cards', subtitle: 'From your accounts here', right: m(accountLiabs), onPress: go('accounts') },
         ...(trackedDebts || []).map((d) => ({ id: `debt-${d.id}`, title: d.name, subtitle: 'From Debts', right: m(d.value), onPress: go('debts') })),
-        ...liabilities.map(own('liability', LIABILITY_CATEGORIES)),
+        ...without(liabilities, gone).map(own('liability', LIABILITY_CATEGORIES)),
       ].filter(Boolean)} />
 
       <NetWorthSheet open={!!sheet} kind={sheet?.kind} editing={sheet?.editing} onClose={() => setSheet(null)} />
       <ActionSheet open={!!menu} title={menu?.item.name} onClose={() => setMenu(null)} options={menu ? [
         { label: 'Edit', icon: 'pencil', onPress: () => open(menu.kind, menu.item) },
         { label: 'Delete', icon: 'trash', destructive: true, onPress: () => confirmDelete({
-          title: `Delete ${menu.item.name}?`, message: 'It no longer counts toward your net worth. This can’t be undone.',
+          id: menu.item.id, title: `Delete ${menu.item.name}?`, message: 'It no longer counts toward your net worth. This can’t be undone.',
           run: () => mustSucceed(supabase.from(menu.kind === 'asset' ? 'assets' : 'liabilities').delete().eq('id', menu.item.id)),
         }) },
       ] : []} />
