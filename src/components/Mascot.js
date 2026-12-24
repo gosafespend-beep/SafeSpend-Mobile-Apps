@@ -2,7 +2,7 @@ import React from 'react';
 import Pangolin from './pangolin/Pangolin';
 
 /**
- * The character, by what the moment needs: a pangolin, which wears its own
+ * The character, by what the moment needs: Tally the pangolin, which wears its own
  * armour and in a tight month curls up round the money.
  *
  * It appears where a person needs steadying or a nudge: beside the number on
