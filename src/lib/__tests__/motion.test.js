@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { setMonthStatus, monthIsTight } from '../mood';
-import { ACTS, HELLO, IDLE, JOINTS, JOYFUL, LIVELY, REST, TAPPED, lengthOf, nextIdle } from '../../components/tally/acts';
+import { ACTS, HELLO, IDLE, JOINTS, JOYFUL, LIVELY, REST, TAPPED, lengthOf, nextIdle } from '../../components/pangolin/acts';
 import { mergeRows } from '../flow';
 import { shouldFly, inView, fly, onFlight, setFlightTarget, untilLanding } from '../flight';
 
@@ -76,7 +76,7 @@ describe('celebrating', () => {
   });
 });
 
-describe('Tally', () => {
+describe('the pangolin', () => {
   const moods = Object.keys(REST);
   it('only does things it knows, with joints it has', () => {
     moods.forEach((m) => [...IDLE[m], ...TAPPED[m], HELLO[m]].forEach((a) => expect(ACTS[a]).toBeTruthy()));
@@ -88,7 +88,7 @@ describe('Tally', () => {
   it('is never joyful in a tight month', () => {
     ['caution', 'steady'].forEach((m) => [...IDLE[m], ...TAPPED[m], HELLO[m]].forEach((a) => {
       expect(JOYFUL).not.toContain(a);
-      ['joyL', 'joyR', 'open', 'hop'].forEach((joint) => expect(ACTS[a][joint]).toBeUndefined());
+      ['joy', 'open', 'hop', 'toss', 'ball'].forEach((joint) => expect(ACTS[a][joint]).toBeUndefined());
     }));
   });
   it('keeps every act short', () => {

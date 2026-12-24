@@ -173,10 +173,10 @@ describe('onboarding — mascot', () => {
   const scene = src('components/OnboardingScene.js');
   const assetDir = path.resolve(__dirname, '..', '..', '..', 'assets', 'mascot');
 
-  const parts = src('components/tally/parts.js');
+  const parts = src('components/pangolin/parts.js');
 
   it('ships every picture the character is made of', () => {
-    const referenced = [...parts.matchAll(/mascot\/([a-z/-]+)\.png/g)].map((m) => m[1]);
+    const referenced = [...parts.matchAll(/mascot\/([a-z0-9-]+)\.png/g)].map((m) => m[1]);
     expect(referenced.length).toBeGreaterThan(30);
     new Set(referenced).forEach((name) => {
       expect(fs.existsSync(path.join(assetDir, `${name}.png`))).toBe(true);

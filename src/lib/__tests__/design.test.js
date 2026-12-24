@@ -75,7 +75,7 @@ describe('wording', () => {
   });
 });
 
-describe('Tally', () => {
+describe('the mascot', () => {
   // React Native reads "57.33px" as 33, which throws the piece off the screen.
   test('joints are numbers, not text', () => expect(hits(/transformOrigin:\s*['"`][^,}]*/g)).toEqual([]));
 });

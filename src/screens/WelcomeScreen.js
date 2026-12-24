@@ -122,8 +122,8 @@ export default function WelcomeScreen({ onDone, topInset = 0 }) {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 14, marginBottom: 22 }}>
               <Mascot name="hello" height={136} />
               <View style={{ flex: 1, padding: 14, borderRadius: 16, borderBottomLeftRadius: 4, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border') }}>
-                <Text style={{ fontSize: 17, lineHeight: 23, fontFamily: ff.semi, color: c('fg') }}>Hi, I’m Tally.</Text>
-                <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>I keep count, so you always know where you stand.</Text>
+                <Text style={{ fontSize: 17, lineHeight: 23, fontFamily: ff.semi, color: c('fg') }}>Hi, I’m your pangolin.</Text>
+                <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>I look after your coins, and curl up tight around them when money is short.</Text>
               </View>
             </View>
             {heading('Know what you can spend', 'It starts with what you have, sets aside your bills and savings, and shows you the rest.')}
