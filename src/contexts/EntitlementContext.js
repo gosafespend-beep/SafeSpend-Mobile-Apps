@@ -15,6 +15,7 @@ import { track } from '../lib/analytics';
 // Android-only: the Play package whose subscription row we deep-link to.
 // (iOS manages subs in the Apple Account settings — see manageSubscriptionsUrl.)
 const ANDROID_PACKAGE_NAME = 'com.safespend.app';
+import { planKind, storeFor, PLAN_NAME } from '../lib/planInfo';
 
 const EntitlementContext = createContext(null);
 
@@ -192,8 +193,26 @@ export function EntitlementProvider({ children }) {
     }
   }, []);
 
+  // my_entitlement() returns `period_end` (resolved across providers), not the
+  // Paystack-specific `current_period_end` this used to read.
+  const currentPeriodEnd = entitlement?.expirationDate || sub?.period_end || null;
+  const planType = rcActive
+    ? (entitlement?.productIdentifier === annualProductId
+        || planKind(entitlement?.productIdentifier) === 'annual' ? 'annual' : 'monthly')
+    : planKind(sub?.plan_type); // a store's product id when it was bought on another phone
+  // A plan bought on another phone is still the store's to change, even when
+  // this phone's store knows nothing about it.
+  const store = rcActive ? STORE_NAME : storeFor(sub?.provider, STORE_NAME);
+  // The free days that come with a new account are not a subscription, so a plan
+  // can be bought before they are over.
+  const appTrial = isTrialing && !store;
+
+  const planLabel = !isPremium ? 'Free'
+    : isTrialing ? 'Free trial'
+    : planType ? `Premium · ${PLAN_NAME[planType].toLowerCase()}` : 'Premium';
+
   const cancel = useCallback(async () => {
-    if (rcActive) {
+    if (store) {
       // Store-billed subs are cancelled in the storefront, never in-app.
       const url = manageSubscriptionsUrl(entitlement?.productIdentifier, ANDROID_PACKAGE_NAME);
       try { await Linking.openURL(url); return { ok: true, external: true }; }
@@ -216,19 +235,7 @@ export function EntitlementProvider({ children }) {
     } catch (e) {
       return { ok: false, error: plainError(e) };
     }
-  }, [rcActive, entitlement, loadSupabase]);
-
-  // my_entitlement() returns `period_end` (resolved across providers), not the
-  // Paystack-specific `current_period_end` this used to read.
-  const currentPeriodEnd = entitlement?.expirationDate || sub?.period_end || null;
-  const planType = rcActive
-    ? (entitlement?.productIdentifier === annualProductId
-        || String(entitlement?.productIdentifier).toLowerCase().includes('annual') ? 'annual' : 'monthly')
-    : sub?.plan_type;
-
-  const planLabel = !isPremium ? 'Free'
-    : isTrialing ? 'Free trial'
-    : `Premium · ${planType || 'active'}`;
+  }, [store, entitlement, loadSupabase]);
 
   // ── Paywall presentation (works from anywhere, incl. sheets) ──────────────
   const presentPaywall = useCallback((source = 'unknown') => {
@@ -264,7 +271,10 @@ export function EntitlementProvider({ children }) {
     prices,
     trialEligible,
     canPurchase,
-    managedByStore: rcActive,
+    managedByStore: !!store,
+    store,
+    appTrialEnds: appTrial ? sub?.trial_end || null : null,
+    appTrial,
     subscribe,
     cancel,
     restore,
@@ -273,7 +283,7 @@ export function EntitlementProvider({ children }) {
     dismissPaywall,
     requireWrite,
     paywall,
-  }), [loading, isPremium, canWrite, isTrialing, planType, planLabel, currentPeriodEnd, prices, trialEligible, canPurchase, rcActive, subscribe, cancel, restore, load, presentPaywall, dismissPaywall, requireWrite, paywall]);
+  }), [loading, isPremium, canWrite, isTrialing, planType, planLabel, currentPeriodEnd, prices, trialEligible, canPurchase, store, appTrial, sub?.trial_end, subscribe, cancel, restore, load, presentPaywall, dismissPaywall, requireWrite, paywall]);
 
   return <EntitlementContext.Provider value={value}>{children}</EntitlementContext.Provider>;
 }

@@ -13,7 +13,7 @@ import { money } from '../lib/format';
 import { supabase } from '../lib/supabase';
 import { mustSucceed } from '../lib/query';
 import { confirmDelete } from '../lib/confirm';
-import { durationLabel } from '../lib/payoff';
+import { durationLabel, wholePct } from '../lib/payoff';
 import { useDebts } from '../hooks/useDebts';
 import { useSettings } from '../contexts/SettingsContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
@@ -62,6 +62,8 @@ export default function DebtScreen({ onOpen }) {
 
   const open = (kind, debt = null) => requireWrite('debt', () => setSheet({ kind, debt }));
   const owing = ordered.filter((d) => d.nativeCurrent > 0);
+  // Debts in another currency are converted, so the total is close, not exact.
+  const approx = ordered.some((d) => d.currency !== settings.currency) ? '≈ ' : '';
   const pct = totalStart > 0 ? (paid / totalStart) * 100 : 0;
 
   return (
@@ -71,9 +73,9 @@ export default function DebtScreen({ onOpen }) {
         <EmptyState mascot="card" title="No debts added" message="Add a loan or a card you are paying down, and see how long it takes and what the interest costs." actionLabel="Add a debt" onAction={() => open('form')} />
       ) : (
         <Hero tone={total > 0 ? c('warning') : c('income')}>
-          <HeroAmount label="Left to pay" value={total} format={m0} />
+          <HeroAmount label="Left to pay" value={total} format={(n) => `${approx}${m0(n)}`} />
           <View style={{ marginTop: 12, marginBottom: 6 }}><ProgressBar value={pct} color={c('income')} height={8} /></View>
-          <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`${m0(paid)} of ${m0(totalStart)} paid (${Math.floor(pct)}%)`}</Text>
+          <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`${m0(paid)} of ${m0(totalStart)} paid (${wholePct(pct)}%)`}</Text>
         </Hero>
       )}
 

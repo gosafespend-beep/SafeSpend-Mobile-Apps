@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, Image, Alert } from 'react-native';
+import { View, Text, Pressable, Alert } from 'react-native';
 import { c, ff } from '../theme/tokens';
 import { Badge, SectionHeader, Card, ListRow, Button, LinkButton } from '../components';
 import { money } from '../lib/format';
@@ -10,6 +10,7 @@ import { useAttention } from '../contexts/AttentionContext';
 import { countryLabel } from '../lib/countries';
 import CountrySheet from '../sheets/CountrySheet';
 import ImportMessageSheet from '../sheets/ImportMessageSheet';
+import Avatar from '../components/Avatar';
 import { useProfileInfo } from '../hooks/useProfileInfo';
 import { useAccounts } from '../hooks/useAccounts';
 import { useNetWorth } from '../hooks/useNetWorth';
@@ -58,9 +59,7 @@ export default function MoreScreen({ onNavigate, onSignOut }) {
   return (
     <View style={{ padding: 14, paddingBottom: 28, gap: 8 }}>
       <Pressable onPress={() => onNavigate('profile')} accessibilityRole="button" accessibilityLabel={`${name}, ${email}. Open settings`} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: c('border'), backgroundColor: c('surface') }, pressed && { backgroundColor: c('surfaceHover') }]}>
-        <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: c('primary'), alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-          {avatarUrl ? <Image source={{ uri: avatarUrl }} style={{ width: 52, height: 52 }} /> : <Text maxFontSizeMultiplier={1.2} style={{ fontFamily: ff.bold, fontSize: 17, color: c('onPrimary') }}>{initials}</Text>}
-        </View>
+        <Avatar uri={avatarUrl} initials={initials} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>{name}</Text>
           <Text numberOfLines={1} style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{email}</Text>

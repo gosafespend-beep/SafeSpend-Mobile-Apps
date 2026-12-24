@@ -81,6 +81,7 @@ export function computeHealthScore({
 function runwayLine(m) {
   if (m <= 0) return 'Nothing set aside yet';
   if (m < 1) { const d = Math.max(1, Math.round(m * 30)); return `Your money covers about ${d} day${d === 1 ? '' : 's'} of spending`; }
+  if (m >= 24) return `Your money covers ${m >= 120 ? 'more than 10' : `about ${Math.floor(m / 12)}`} years of spending`;
   return `Your money covers about ${m.toFixed(1).replace(/\.0$/, '')} month${m.toFixed(1) === '1.0' ? '' : 's'} of spending`;
 }
 function trendLine(pct) {

@@ -1,3 +1,5 @@
+import { wholePct } from './payoff';
+
 /**
  * Plain sentences about this month for Home, from the same figures Home shows.
  * Each one says what happened and, where there is one, the number behind it.
@@ -42,7 +44,7 @@ export function generateInsights(d) {
   });
 
   if (totalIncome > 0 && net / totalIncome >= 0.2) {
-    add('success', 'You are keeping plenty', `${Math.round((net / totalIncome) * 100)}% of this month’s income is still yours.`);
+    add('success', 'You are keeping plenty', `${wholePct((net / totalIncome) * 100)}% of this month’s income is still yours.`);
   } else if (!totalIncome && totalExpenses > 0 && !available?.expectedIncomeThisMonth) {
     add('tip', 'Add your income', 'Then you can see how much of it you keep.');
   }

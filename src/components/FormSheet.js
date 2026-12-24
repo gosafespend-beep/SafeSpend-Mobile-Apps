@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Alert, View, Text, Pressable, Modal, ScrollView, Platform, TextInput, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { c, ff, num, R, shadow, CLEAR } from '../theme/tokens';
 import { Button, Icon } from './index';
@@ -103,6 +104,8 @@ export function FormSheet({ open, onClose, title, children, onSave, saving, save
               {children}
             </ScrollView>
           </FormDirtyContext.Provider>
+          {/* Fields fade out above Save instead of being cut through by it. */}
+          {onSave ? <LinearGradient pointerEvents="none" colors={[c('surfaceElevated', 0), c('surfaceElevated')]} style={{ height: 20, marginTop: -20 }} /> : null}
           {error ? <View style={{ marginBottom: 10 }}><FieldHint error>{error}</FieldHint></View> : null}
           {onSave ? (
             <Button block size="lg" variant={saveVariant} icon="check" onPress={handleSave} disabled={saving}>

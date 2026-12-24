@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, Linking, Alert, Image, ActivityIndicator, Share } from 'react-native';
+import { View, Text, Pressable, Linking, Alert, ActivityIndicator, Share } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import Constants from 'expo-constants';
 import * as Application from 'expo-application';
 import { c, ff, alpha } from '../theme/tokens';
 import { Card, SectionHeader, Toggle, Icon } from '../components';
+import Avatar from '../components/Avatar';
 import { useProfileInfo } from '../hooks/useProfileInfo';
 import { useAppLock, BIOMETRIC_LABEL } from '../contexts/AppLockContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -72,9 +73,11 @@ function ToggleRow({ label, hint, icon, iconColor, on, onPress, last }) {
 }
 
 const PROVIDER_LABEL = { email: 'Email', google: 'Google', apple: 'Apple' };
+/** Every way in, not only the one the account began with. */
+const waysIn = (user, first) => [...new Set(user?.app_metadata?.providers?.length ? user.app_metadata.providers : [first])].map((p) => PROVIDER_LABEL[p] || p).join(', ');
 
 export default function ProfileScreen({ onReplayTour, onOpenSub }) {
-  const { name, email, initials, avatarUrl, plan, reload } = useProfileInfo();
+  const { name, realName, email, initials, avatarUrl, plan, reload } = useProfileInfo();
   const { enabled: lockEnabled, supported: lockSupported, setEnabled: setLockEnabled } = useAppLock();
   const { settings, updateSetting, setShowCents, setStartOfWeek, setHideBalances } = useSettings();
   const { user, provider, isEmailVerified, resendVerification, deleteAccount } = useAuth();
@@ -200,9 +203,9 @@ export default function ProfileScreen({ onReplayTour, onOpenSub }) {
     <View style={{ padding: 14, paddingBottom: 28, gap: 10 }}>
       <View style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Pressable onPress={changeAvatar} disabled={busy} accessibilityRole="button" accessibilityLabel="Change your picture">
-          <View style={{ width: 60, height: 60, borderRadius: 20, backgroundColor: c('primary'), alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-            {avatarUrl ? <Image source={{ uri: avatarUrl }} style={{ width: 60, height: 60 }} /> : <Text maxFontSizeMultiplier={1.2} style={{ fontFamily: ff.bold, fontSize: 22, color: c('onPrimary') }}>{initials}</Text>}
-            {busy ? <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)' }}><ActivityIndicator color="#fff" size="small" /></View> : null}
+          <View>
+            <Avatar uri={avatarUrl} initials={initials} size={60} radius={20} />
+            {busy ? <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)' }}><ActivityIndicator color="#fff" size="small" /></View> : null}
           </View>
           <View style={{ position: 'absolute', bottom: -4, right: -4, width: 24, height: 24, borderRadius: 12, backgroundColor: c('surfaceSecondary'), borderWidth: 2, borderColor: c('surface'), alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="camera" size={12} color={c('fg')} />
@@ -245,7 +248,7 @@ export default function ProfileScreen({ onReplayTour, onOpenSub }) {
         {lockSupported ? <ToggleRow icon="lock" label="App lock" hint={`Ask for ${BIOMETRIC_LABEL} when you open the app`} on={lockEnabled} onPress={() => setLockEnabled(!lockEnabled)} /> : null}
         {provider === 'email' ? <SettingRow icon="key" label="Change password" arrow onPress={() => setPwOpen(true)} /> : null}
         <SettingRow icon="shield" label="Two-step sign-in" hint="A code from an app, as well as your password" arrow onPress={() => setMfaOpen(true)} />
-        <SettingRow icon="userCircle" label="Ways to sign in" value={PROVIDER_LABEL[provider] || provider} arrow onPress={() => setSocialOpen(true)} />
+        <SettingRow icon="userCircle" label="Ways to sign in" value={waysIn(user, provider)} arrow onPress={() => setSocialOpen(true)} />
         <SettingRow icon="smartphone" label="Where you’re signed in" arrow last onPress={() => setSessionsOpen(true)} />
       </Card>
 
@@ -274,7 +277,7 @@ export default function ProfileScreen({ onReplayTour, onOpenSub }) {
       </Card>
 
       <ChangePasswordSheet open={pwOpen} onClose={() => setPwOpen(false)} />
-      <EditNameSheet open={nameOpen} initialName={name} onClose={() => setNameOpen(false)} onSaved={reload} />
+      <EditNameSheet open={nameOpen} initialName={realName} onClose={() => setNameOpen(false)} onSaved={reload} />
       <CurrencySheet open={currencyOpen} onClose={() => setCurrencyOpen(false)} />
       <CountrySheet open={countryOpen} current={country} onSelect={setCountry} onClose={() => setCountryOpen(false)} />
       <SessionsSheet open={sessionsOpen} onClose={() => setSessionsOpen(false)} />

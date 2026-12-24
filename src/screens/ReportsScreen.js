@@ -128,8 +128,8 @@ function Topic({ id, data, m0, onCategory }) {
         <Report title="Against your budgets" note={data.periodMonths > 1 ? `Monthly limits × ${data.periodMonths} months.` : null}>
           {data.budgetVsActual.length ? <View style={{ gap: 14 }}>{data.budgetVsActual.map((b) => <Meter key={b.label} label={b.label} value={`${m0(b.actual)} of ${m0(b.limit)}`} pct={b.pct} color={b.color} />)}</View> : <ChartGhost message="Set a budget to compare it here." />}
         </Report>
-        {bars('Where you spent', 'By what you wrote in the note, or the category.', data.merchants.map((x) => ({ ...x, color: c('primary') })), none)}
-        {bars('Days of the week', null, data.totalExpense > 0 ? data.weekday.map((x) => ({ ...x, color: c('primary') })) : [], none)}
+        {data.totalExpense > 0 && bars('Where you spent', 'By what you wrote in the note, or the category.', data.merchants.map((x) => ({ ...x, color: c('primary') })), none)}
+        {data.totalExpense > 0 && bars('Days of the week', null, data.weekday.map((x) => ({ ...x, color: c('primary') })), none)}
         {line('Month by month', null, series(data.monthly, 'expense'), c('primary'))}
       </>
     );

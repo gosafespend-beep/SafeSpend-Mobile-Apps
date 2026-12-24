@@ -8,6 +8,8 @@ import Mascot from '../components/Mascot';
 import { formatDate } from '../lib/date';
 import Confetti from '../components/Confetti';
 import { useSubscription } from '../hooks/useSubscription';
+import { PLAN_NAME } from '../lib/planInfo';
+import { Facts } from '../components/Hero';
 import { parsePrice, formatLikePrice, money } from '../lib/format';
 import { track } from '../lib/analytics';
 import { haptics } from '../lib/haptics';
@@ -68,7 +70,7 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
   const [celebrate, setCelebrate] = useState(0); // confetti trigger + success flag
   const {
     isPremium, isTrialing, planType, currentPeriodEnd, prices, trialEligible,
-    subscribe, cancel, restore, managedByStore, canPurchase, loading: entLoading,
+    subscribe, cancel, restore, managedByStore, store, appTrial, appTrialEnds, canPurchase, loading: entLoading,
   } = useSubscription();
 
   // The 7-day free trial is configured on the ANNUAL plan only — never advertise
@@ -78,7 +80,9 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
   // nothing purchasable (missing store key or no offering configured).
   const storeReady = entLoading || canPurchase;
 
-  const trialOnAnnual = trialEligible && !isPremium && storeReady;
+  // Someone in the free days that come with an account can still pick a plan.
+  const owns = isPremium && !appTrial;
+  const trialOnAnnual = trialEligible && !owns && storeReady;
   const trialForSelected = trialOnAnnual && plan === 'annual';
   const justPurchased = celebrate > 0;
   const baseCopy = SOURCE_COPY[source] || CHANGE_COPY;
@@ -163,6 +167,10 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
   };
 
   const handleCancel = () => {
+    if (managedByStore && store !== STORE_NAME) {
+      Alert.alert('Bought on another phone', `This plan is billed through ${store}. Change or cancel it there, on the phone you bought it with.`);
+      return;
+    }
     if (managedByStore) {
       Alert.alert(
         'Manage subscription',
@@ -208,18 +216,19 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
     <View style={{ padding: 14, paddingBottom: 28, gap: 16 }}>
       {/* Hero — mirrors the intent that opened the paywall */}
       <View style={{ alignItems: 'center', paddingTop: 8 }}>
-        <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>{isPremium ? 'SafeSpend Premium' : copy.title}</Text>
-        {isPremium ? (
+        <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), textAlign: 'center' }}>{owns ? 'SafeSpend Premium' : copy.title}</Text>
+        {owns ? (
           <View style={{ marginTop: 10 }}>
-            <Badge variant="primary" icon="check">{isTrialing ? 'Free trial active' : { annual: 'Yearly plan', yearly: 'Yearly plan', monthly: 'Monthly plan' }[planType] || 'Active'}</Badge>
+            <Badge variant="primary" icon="check">{isTrialing ? 'Free trial active' : 'Active'}</Badge>
           </View>
         ) : (
           <Text style={{ fontFamily: ff.reg, fontSize: 15, color: c('fgMuted'), marginTop: 6, textAlign: 'center', lineHeight: 21, maxWidth: 320 }}>{copy.sub}</Text>
         )}
+        {appTrial && appTrialEnds ? <Text style={{ fontFamily: ff.med, fontSize: 13, color: c('primary'), marginTop: 8, textAlign: 'center' }}>{`Everything is open until ${formatDate(appTrialEnds, 'long')}.`}</Text> : null}
       </View>
 
       {/* Value props — benefits, not a feature checklist */}
-      {!isPremium ? (
+      {!owns ? (
         <View style={{ gap: 10, backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, padding: 14 }}>
           {VALUE_PROPS.map((v) => (
             <View key={v.text} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -237,6 +246,16 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
         an auto-renewable subscription offer. The annual plan therefore leads
         with its yearly billed amount; its monthly equivalent is context only.
       */}
+      {owns ? (
+        // Their own plan, not two to choose from: a plan is changed where it is billed.
+        <View style={{ backgroundColor: c('surface'), borderWidth: 1, borderColor: c('border'), borderRadius: 14, paddingHorizontal: 16, paddingVertical: 6 }}>
+          <Facts items={[
+            planType && { label: 'Your plan', value: PLAN_NAME[planType], text: true },
+            currentPeriodEnd && { label: isTrialing ? 'Free until' : 'Renews on', value: formatDate(currentPeriodEnd, 'long'), text: true },
+            { label: 'Billed through', value: store ? store.replace(/^the /, '') : 'Our website', text: true },
+          ]} />
+        </View>
+      ) : (
       <View style={{ gap: 10 }}>
         {[
           {
@@ -291,6 +310,7 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
           );
         })}
       </View>
+      )}
 
       {/* Trial timeline — the anxiety killer */}
       {trialForSelected ? (
@@ -301,15 +321,13 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
         </View>
       ) : null}
 
-      <View>
-        <Button block size="lg" onPress={handleSubscribe} disabled={busy || isPremium || !storeReady}>
-          {isPremium ? 'You have this plan'
-            : busy ? 'Opening the store…'
+      {!owns ? <View>
+        <Button block size="lg" onPress={handleSubscribe} disabled={busy || !storeReady}>
+          {busy ? 'Opening the store…'
             : !storeReady ? 'Not available right now'
             : trialForSelected ? `Try ${TRIAL_DAYS} days free` : 'Subscribe'}
         </Button>
-        {!isPremium ? (
-          <Text style={{ fontFamily: ff.reg, fontSize: 13, lineHeight: 18, color: c('fgMuted'), textAlign: 'center', marginTop: 8 }}>
+        <Text style={{ fontFamily: ff.reg, fontSize: 13, lineHeight: 18, color: c('fgMuted'), textAlign: 'center', marginTop: 8 }}>
             {!storeReady
               // Never advertise a price we can't actually charge — a Buy button
               // that only errors is an App Review rejection (3.1.1).
@@ -318,10 +336,9 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
                 ? `Nothing to pay today, then ${annualStr} a year. Cancel any time before.`
                 : `${plan === 'annual' ? `${annualStr} a year` : `${monthlyStr} a month`}. Cancel any time.`}
           </Text>
-        ) : null}
-      </View>
+      </View> : null}
 
-      {!isPremium ? (
+      {!owns ? (
         storeReady ? (
           <View style={{ alignItems: 'center', marginTop: -6 }}>
             <LinkButton onPress={handleRestore} disabled={busy}>I already paid. Restore it</LinkButton>
@@ -329,13 +346,12 @@ export default function PaywallScreen({ source = 'settings', onClose }) {
         ) : null
       ) : (
         <View style={{ alignItems: 'center', gap: 8, marginTop: -4 }}>
-          {currentPeriodEnd ? <Text style={{ fontFamily: ff.reg, fontSize: 13, color: c('fgMuted') }}>{`Renews on ${formatDate(currentPeriodEnd, 'long')}`}</Text> : null}
           <LinkButton onPress={handleCancel} disabled={busy}>{managedByStore ? 'Change or cancel' : 'Cancel my plan'}</LinkButton>
         </View>
       )}
 
       <View style={{ alignItems: 'center', paddingBottom: 12 }}>
-        <Text style={{ fontFamily: ff.reg, fontSize: 13, color: c('fgMuted'), textAlign: 'center', lineHeight: 19 }}>{`Billed through ${STORE_NAME}. It renews by itself until you cancel in your subscription settings. Looking at your data and exporting it is always free.`}</Text>
+        <Text style={{ fontFamily: ff.reg, fontSize: 13, color: c('fgMuted'), textAlign: 'center', lineHeight: 19 }}>{`${owns ? 'It renews by itself until you cancel.' : `Billed through ${STORE_NAME}. It renews by itself until you cancel in your subscription settings.`} Looking at your data and exporting it is always free.`}</Text>
         <View style={{ flexDirection: 'row', gap: 20, marginTop: 4 }}>
           <LinkButton onPress={() => Linking.openURL(TERMS_URL)}>Terms</LinkButton>
           <LinkButton onPress={() => Linking.openURL(PRIVACY_URL)}>Privacy</LinkButton>

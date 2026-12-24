@@ -8,6 +8,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useFx } from '../contexts/FxContext';
 import { cacheGet, cacheSet } from '../lib/cache';
 import { dayLabel } from '../lib/date';
+import { onRowEdited, withEdit } from '../lib/editedRows';
 import { expenseRow, incomeRow, categoryNamer, newestFirst } from '../lib/txnRows';
 
 /**
@@ -66,6 +67,7 @@ export function useTransactions(filter = 'All', { allTime = false } = {}) {
   }, [uid, key, allTime]);
 
   useEffect(() => { load(); }, [load, tick]);
+  useEffect(() => onRowEdited((row) => setStore((cur) => (cur.key === key ? { key, rows: withEdit(cur.rows, row, start, end) } : cur))), [key, start, end]);
 
   // Never show one month's rows under another month's name.
   const rows = store.key === key ? store.rows : null;

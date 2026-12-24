@@ -7,6 +7,7 @@ import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { ScreenSkeleton } from '../components/Skeleton';
 import { money } from '../lib/format';
+import { wholePct } from '../lib/payoff';
 import { formatDate } from '../lib/date';
 import { useSettings } from '../contexts/SettingsContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
@@ -38,7 +39,7 @@ export default function GoalDetailScreen({ goal, onClose }) {
         <RingProgress percentage={pct} size={128} strokeWidth={9} color={hsl(g.color)}>
           <View style={{ alignItems: 'center', gap: 4 }}>
             <Icon name={g.done ? 'check' : g.icon} size={26} color={g.done ? c('income') : hsl(g.color)} />
-            <Text maxFontSizeMultiplier={1.2} style={[num(700), { fontSize: 17, color: c('fg') }]}>{`${Math.floor(pct)}%`}</Text>
+            <Text maxFontSizeMultiplier={1.2} style={[num(700), { fontSize: 17, color: c('fg') }]}>{`${wholePct(pct)}%`}</Text>
           </View>
         </RingProgress>
         <Text accessibilityRole="header" style={{ fontSize: 17, fontFamily: ff.bold, color: c('fg'), marginTop: 14, textAlign: 'center' }}>{g.name}</Text>

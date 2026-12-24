@@ -19,7 +19,7 @@ const NOT_ONE = new Set(['Bills', 'Debt payment']);
  * isRecurring }, with `amount` in the display currency. `tracked` are names of
  * bills and repeating items that already exist, which are left out.
  */
-export function findSubscriptions(expenses, tracked = []) {
+export function findSubscriptions(expenses, tracked = [], now = new Date()) {
   const known = new Set(tracked.map(merchantKey).filter(Boolean));
   const groups = {};
   expenses.forEach((e) => {
@@ -40,6 +40,8 @@ export function findSubscriptions(expenses, tracked = []) {
     const gaps = rows.slice(1).map((r, i) => (parseLocalDate(r.date) - parseLocalDate(rows[i].date)) / 86400000);
     if (!gaps.every((g) => g >= 20 && g <= 40)) return;
     const last = rows[rows.length - 1];
+    // Nothing for longer than a month and a half: it has stopped.
+    if ((now - parseLocalDate(last.date)) / 86400000 > 45) return;
     // Two higher charges in a row; one odd month is not a price rise.
     const first = amounts[0];
     const hiked = amounts.length >= 3 && amounts.slice(-2).every((a) => a > first * 1.1);

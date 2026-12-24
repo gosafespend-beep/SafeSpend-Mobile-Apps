@@ -26,6 +26,10 @@ export function payoff(balance, aprPercent, payment) {
   return left > 0.005 ? { never: true } : { months, interest: Math.round(interest * 100) / 100 };
 }
 
+/** A share as a whole percent, rounded down so 99.6% is never called finished.
+ *  The small push undoes converting money: 3,000 of 30,000 is 10%, not 9.9999. */
+export const wholePct = (pct) => Math.floor((pct || 0) + 1e-6);
+
 /** "8 months", "2 years", "3 years 4 months". */
 export function durationLabel(months) {
   const y = Math.floor(months / 12);

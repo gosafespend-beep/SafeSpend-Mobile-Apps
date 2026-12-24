@@ -1,3 +1,4 @@
+import { wholePct } from './payoff';
 import { toLocalISODate, daysUntil, formatDate } from './date';
 
 /**
@@ -42,7 +43,7 @@ export function tallySays({ data, m, canWrite = true, now = new Date() }) {
   if (canWrite && everLogged && now.getHours() >= 17 && !txns.some((t) => t.date === today)) say('today', 'Did you spend anything today? Tell me while you still remember.', 'Add it', { add: true });
   if (!has.bill) say('bills', 'Tell me about your bills, and I can keep that money aside for you.', 'Add a bill', { route: 'upcoming' });
   // Only with all the pay in: before payday the share kept means little.
-  if (a.status === 'safe' && totalIncome > 0 && net / totalIncome >= 0.2 && !a.expectedIncomeThisMonth) say('kept', `You still have ${Math.round((net / totalIncome) * 100)}% of what came in this month. Nicely done.`, 'See the month', { route: 'reports' }, 'You are keeping plenty');
+  if (a.status === 'safe' && totalIncome > 0 && net / totalIncome >= 0.2 && !a.expectedIncomeThisMonth) say('kept', `You still have ${wholePct((net / totalIncome) * 100)}% of what came in this month. Nicely done.`, 'See the month', { route: 'reports' }, 'You are keeping plenty');
   if (!short) say(`status-${a.status}`, `${a.statusMessage}.`, 'How I worked it out', { route: 'safe-to-spend' });
   return lines;
 }

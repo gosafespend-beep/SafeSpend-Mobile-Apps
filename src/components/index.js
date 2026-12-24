@@ -253,7 +253,7 @@ export function LinkButton({ children, onPress, icon, tone, label, disabled }) {
 }
 
 /* ── LIST ROW ───────────────────────────────────────────────── */
-export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, accent, onPress, last, menu, accessibilityLabel }) {
+export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, accent, onPress, last, menu, stacked, accessibilityLabel }) {
   // Money in is green. Ordinary spending is plain text: red is kept for things
   // that are actually wrong.
   const amtColor = accent === 'income' ? c('income') : accent === 'problem' ? c('expense') : c('fg');
@@ -278,8 +278,9 @@ export function ListRow({ icon, iconColor, title, subtitle, right, rightSub, acc
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={2}>{title}</Text>
         {subtitle ? <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }} numberOfLines={2}>{subtitle}</Text> : null}
+        {stacked && right ? <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[numText(right), { fontSize: 17, color: amtColor, marginTop: 4 }]}>{right}{rightSub ? <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{` ${rightSub}`}</Text> : null}</Text> : null}
       </View>
-      {(right || rightSub) && (
+      {!stacked && (right || rightSub) && (
         <View style={{ alignItems: 'flex-end', maxWidth: '50%' }}>
           {right ? <Text numberOfLines={1} style={[numText(right), { fontSize: 15, color: amtColor }]}>{right}</Text> : null}
           {rightSub ? <Text numberOfLines={1} style={{ fontSize: 11, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{rightSub}</Text> : null}

@@ -19,6 +19,7 @@ import { formatDate, daysUntil } from '../lib/date';
 import { hasNotificationPermission, requestNotifPermission, syncNotifications } from '../lib/notifications';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { useProfileInfo } from '../hooks/useProfileInfo';
+import { callName } from '../lib/displayName';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
@@ -128,7 +129,7 @@ export default function DashboardScreen({ onOpenTxn, onGoTab, onAdd }) {
   const { canWrite, trialEligible, presentPaywall, loading: entLoading } = useEntitlement();
   const { celebrate } = useCelebration();
   const { show } = useToast();
-  const { name } = useProfileInfo();
+  const { realName } = useProfileInfo();
   const [prefs, setPrefs] = useState(null);
   const [canRemind, setCanRemind] = useState(true);
   const cur = settings.currency;
@@ -195,7 +196,7 @@ export default function DashboardScreen({ onOpenTxn, onGoTab, onAdd }) {
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const firstName = (name || '').trim().split(' ')[0];
+  const firstName = callName(realName);
 
   const next = [
     ...available.unpaidBillsList,

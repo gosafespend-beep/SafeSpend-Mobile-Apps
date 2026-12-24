@@ -9,6 +9,10 @@ import { EmptyState } from '../components/EmptyState';
 import { ScreenSkeleton } from '../components/Skeleton';
 import ActionSheet from '../components/ActionSheet';
 import { money } from '../lib/format';
+import { formatDate } from '../lib/date';
+import { supabase } from '../lib/supabase';
+import { mustSucceed } from '../lib/query';
+import { confirmDelete } from '../lib/confirm';
 import { deleteAccount } from './AccountsScreen';
 import { useEntitlement } from '../contexts/EntitlementContext';
 import { useAccounts } from '../hooks/useAccounts';
@@ -26,6 +30,7 @@ export default function AccountDetailScreen({ account, onOpenTxn, onClose }) {
   const accounts = data?.accounts || [];
   const a = accounts.find((x) => x.id === account?.id) || (data ? null : account);
   const { monthIn, monthOut, txns, loaded, error, reload } = useAccountActivity(account?.id);
+  const [move, setMove] = useState(null); // the transfer whose menu is open
   const [sheet, setSheet] = useState(null); // 'deposit' | 'withdraw' | 'edit' | 'transfer' | 'menu'
   if (!a) return data ? <EmptyState icon="wallet" title="This account is gone" message="It was deleted, maybe on another device." /> : <ScreenSkeleton />;
 
@@ -65,7 +70,7 @@ export default function AccountDetailScreen({ account, onOpenTxn, onClose }) {
         {!loaded ? (error ? <ErrorState onRetry={reload} /> : <ScreenSkeleton rows={3} hero={false} />) : !txns.length ? (
           <Text style={{ fontSize: 15, fontFamily: ff.reg, color: c('fgMuted'), padding: 16, paddingTop: 6 }}>Nothing on this account yet.</Text>
         ) : txns.map((t, i) => (
-          <TxnRow key={t.id} txn={t} currency={a.currency} showDate last={i === txns.length - 1} onPress={t.type === 'transfer' || !onOpenTxn ? undefined : () => onOpenTxn(t)} />
+          <TxnRow key={t.id} txn={t} currency={a.currency} showDate last={i === txns.length - 1} onPress={t.type === 'transfer' ? () => setMove(t) : onOpenTxn ? () => onOpenTxn(t) : undefined} />
         ))}
       </Card>
 
@@ -76,6 +81,12 @@ export default function AccountDetailScreen({ account, onOpenTxn, onClose }) {
         { label: 'Edit', icon: 'pencil', onPress: () => open('edit') },
         { label: 'Delete', icon: 'trash', destructive: true, onPress: () => deleteAccount(a, onClose) },
       ]} />
+      <ActionSheet open={!!move} title={move?.label} subtitle={move ? `${m(move.amount)} · ${formatDate(move.date)}` : undefined} onClose={() => setMove(null)} options={move ? [
+        { label: 'Delete this transfer', icon: 'trash', destructive: true, onPress: () => confirmDelete({
+          title: `Delete the transfer of ${m(move.amount)} on ${formatDate(move.date)}?`, message: `${a.name} and the other account go back to what they were before it. This can’t be undone.`,
+          run: () => mustSucceed(supabase.from('transfers').delete().eq('id', move.id.slice(2))),
+        }) },
+      ] : []} />
     </View>
   );
 }

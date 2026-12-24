@@ -40,6 +40,9 @@ export default function AccountsScreen({ onOpen }) {
 
   const { accounts, netAssets, netLiabs, netWorth, multiCurrency } = data;
   const approx = multiCurrency ? '≈ ' : '';
+  // Millions of shillings beside a name leave the name no room. All rows change
+  // together, so the amounts still line up.
+  const stacked = accounts.some((a) => money(Math.abs(a.balance), { currency: a.currency }).length > 13);
   // Totals can only add these up one to one, so say so.
   const noRate = [...new Set(accounts.filter((a) => a.isActive && !hasRate(a.currency)).map((a) => a.currency))];
   const edit = (editing) => requireWrite('account', () => setSheet({ editing }));
@@ -66,6 +69,7 @@ export default function AccountsScreen({ onOpen }) {
         <FlowList>
           {accounts.map((a, i) => (
             <ListRow
+              stacked={stacked}
               key={a.id} icon={a.icon} iconColor={hsl(a.color)} title={a.name}
               subtitle={[typeLabel(a.type), a.currency !== settings.currency ? a.currency : null].filter(Boolean).join(' · ')}
               right={money(a.credit ? Math.abs(a.balance) : a.balance, { currency: a.currency })}
