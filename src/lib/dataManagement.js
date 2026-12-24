@@ -4,7 +4,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import * as XLSX from 'xlsx';
 import { supabase } from './supabase';
 import { toLocalISODate } from './date';
 import { parseAmount } from './amount';
@@ -297,6 +296,8 @@ export async function readTransactionFile() {
   let rows2d = [];
   if (isExcel) {
     const b64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+    // Loaded here, not at the top: its tables of old alphabets took 0.4 s of every launch.
+    const XLSX = require('xlsx');
     const wb = XLSX.read(b64, { type: 'base64' });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     rows2d = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });

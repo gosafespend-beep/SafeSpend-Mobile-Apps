@@ -1,0 +1,29 @@
+diff --git a/node_modules/react-native/Libraries/ReactNative/UIManager.js b/node_modules/react-native/Libraries/ReactNative/UIManager.js
+index 0910b6d..115fc39 100644
+--- a/node_modules/react-native/Libraries/ReactNative/UIManager.js
++++ b/node_modules/react-native/Libraries/ReactNative/UIManager.js
+@@ -24,8 +24,7 @@ const UIManagerImpl: UIManagerJSInterface =
+     : require('./PaperUIManager').default;
+ 
+ // $FlowFixMe[cannot-spread-interface]
+-const UIManager: UIManagerJSInterface = {
+-  ...UIManagerImpl,
++const UIManagerOverrides: UIManagerJSInterface = {
+   measure(
+     reactTag: number,
+     callback: (
+@@ -190,4 +189,14 @@ const UIManager: UIManagerJSInterface = {
+   },
+ };
+ 
++// SafeSpend patch: `{...UIManagerImpl}` read every property, which loaded the
++// config of every native view at launch. Copying the getters keeps them lazy.
++const UIManager: UIManagerJSInterface = Object.defineProperties(
++  {},
++  {
++    ...Object.getOwnPropertyDescriptors(UIManagerImpl),
++    ...Object.getOwnPropertyDescriptors(UIManagerOverrides),
++  },
++);
++
+ export default UIManager;
