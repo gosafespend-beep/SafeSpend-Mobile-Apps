@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, Pressable, TextInput, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { View, Text, Pressable, TextInput, ActivityIndicator, Keyboard } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { c, ff, num, R } from '../theme/tokens';
 import { Input, Button, Icon, Toggle, LinkButton } from '../components';
@@ -19,6 +19,7 @@ import { parseAmount, amountToInput, round2 } from '../lib/amount';
 import { DEFAULT_CATEGORIES } from '../lib/categoryLook';
 import { supabase } from '../lib/supabase';
 import { parseReceipt, uploadReceipt } from '../lib/dataManagement';
+import { receiptMoney, receiptNote } from '../lib/receiptMoney';
 import { rememberRule, lookupRule } from '../lib/merchantRules';
 import { parseNaturalLanguage, commonCategory } from '../lib/nlparse';
 import { addStandardCategories } from '../lib/onboardingSeed';
@@ -55,6 +56,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
   const [category, setCategory] = useState('');
   const [guessed, setGuessed] = useState(false); // category filled in from the note
   const [accountId, setAccountId] = useState(null);
+  const [picked, setPicked] = useState(false); // the person chose the account themselves
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayISO());
   const [recurring, setRecurring] = useState(false);
@@ -72,6 +74,8 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
   const accounts = (acctData?.accounts || []).filter((a) => a.isActive);
   const currency = accounts.find((a) => a.id === accountId)?.currency || settings.currency;
   const sym = currencySymbol(currency);
+  const live = useRef({}); // reading a photo takes seconds; the account can change meanwhile
+  live.current = { accounts, accountId, picked };
   const cats = useMemo(() => {
     const own = type === 'expense' ? catData.expense : catData.income;
     return own.length ? own : type === 'expense' ? DEFAULT_CATEGORIES : DEFAULT_INCOME;
@@ -83,7 +87,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
   };
   useEffect(() => {
     if (!open) return;
-    clearEntry(); setType('expense'); setCategory(''); setGuessed(false); setDate(todayISO());
+    clearEntry(); setType('expense'); setCategory(''); setGuessed(false); setPicked(false); setDate(todayISO());
     if (initialMode === 'scan') setPanel('scan');
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (accounts.length && !accounts.some((a) => a.id === accountId)) setAccountId(accounts[0].id); }, [accounts, accountId]);
@@ -130,6 +134,20 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
     else setAi({ busy: false, error: isNetworkError(e) ? 'No connection. Choose one yourself.' : 'No suggestion this time. Choose one yourself.' });
   };
 
+  // Put what the receipt says into the form, in the currency of its account.
+  const fillFromReceipt = (read, at) => {
+    const r = receiptMoney({ ...read, ...at, base: settings.currency, convert, hasRate });
+    const text = r.amount ? amountToInput(r.amount) : '';
+    setAmount(text);
+    if (r.accountId !== at.accountId) setAccountId(r.accountId);
+    setScan({ busy: false, error: null, filled: true, read, text, note: receiptNote(r, read, (n, code) => money(n, { currency: code, cents: true, reveal: true })) });
+  };
+  const pickAccount = (id) => {
+    setAccountId(id); setPicked(true);
+    // Work the receipt out again for the new account, unless they typed over it.
+    if (scan.read && scan.text === amount) fillFromReceipt(scan.read, { accounts, accountId: id, picked: true });
+  };
+
   const readReceipt = async (fromCamera) => {
     const perm = fromCamera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) { setScan({ busy: false, filled: false, error: fromCamera ? 'SafeSpend needs the camera for this. You can allow it in your phone’s settings.' : 'SafeSpend needs your photos for this. You can allow it in your phone’s settings.' }); return; }
@@ -142,12 +160,12 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
     try {
       const parsed = await parseReceipt({ imageBase64: asset.base64, mimeType: 'image/jpeg', categories: cats.map((x) => ({ name: x.name })), currency, country });
       setType(parsed.type === 'income' ? 'income' : 'expense');
-      setAmount(amountToInput(parsed.amount));
+      fillFromReceipt({ amount: parsed.amount, currency: parsed.currency || null }, live.current);
+      Keyboard.dismiss(); // it would cover the line saying what was filled in
       if (/^\d{4}-\d{2}-\d{2}$/.test(parsed.date || '')) setDate(parsed.date);
       setNote(parsed.merchant || '');
       if (cats.some((x) => x.name === parsed.categoryName)) { setCategory(parsed.categoryName); setGuessed(true); }
       setReceipt(asset); setPanel(null);
-      setScan({ busy: false, error: null, filled: true });
     } catch (e) {
       // Keep the photo: a receipt that could not be read is still worth attaching.
       setReceipt(asset);
@@ -248,7 +266,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
       {receipt ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 10, backgroundColor: c('surfaceSecondary') }}>
           <Icon name="receipt" size={16} color={c('fgMuted')} />
-          <Text style={{ flex: 1, fontSize: 13, lineHeight: 18, fontFamily: ff.reg, color: c('fg') }}>{scan.filled ? 'Filled in from your receipt. Check it before saving.' : 'Receipt attached.'}</Text>
+          <Text style={{ flex: 1, fontSize: 13, lineHeight: 18, fontFamily: ff.reg, color: c('fg') }}>{scan.filled ? scan.note : 'Receipt attached.'}</Text>
           <LinkButton onPress={() => { setReceipt(null); setScan({ busy: false, error: null, filled: false }); }}>Remove</LinkButton>
         </View>
       ) : null}
@@ -276,7 +294,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
         </View>
       )}
 
-      {accounts.length > 1 ? <AccountField accounts={accounts} value={accountId} onChange={setAccountId} /> : null}
+      {accounts.length > 1 ? <AccountField accounts={accounts} value={accountId} onChange={pickAccount} /> : null}
       <DateField label="Date" value={date} onChange={setDate} />
       {type === 'expense' ? (
         <OptionToggle label="Split it" hint="Put parts of it in different categories" on={!!splits} onPress={() => setSplits(splits ? null : [{ category, amount: '' }, { category: '', amount: '' }])} />
