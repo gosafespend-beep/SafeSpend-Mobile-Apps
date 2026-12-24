@@ -20,3 +20,6 @@
 *.aab binary
 *.apk binary
 *.p8 binary
+
+# patch-package needs LF, or the patch will not apply.
+*.patch text eol=lf
