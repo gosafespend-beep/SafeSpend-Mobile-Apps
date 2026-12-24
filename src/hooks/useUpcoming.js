@@ -102,6 +102,7 @@ export function useUpcoming(year, month) {
       possible: findSubscriptions(
         extra.trail.map((t) => ({ ...t, native: t.amount, category: t.cat, amount: show(t.amount, t.currency) })),
         [...rows.flatMap((r) => [r.name, r.description]), ...bills.bills.map((b) => b.name)],
+        now,
       ),
     };
   }, [ready, bills, rows, extra, convert, settings.currency, year, month]);

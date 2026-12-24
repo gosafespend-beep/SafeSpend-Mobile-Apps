@@ -32,12 +32,15 @@ export function HeroAmount({ label, value, format, color, note, size = 28, cente
  *  which cut long amounts and could not grow with the text size. */
 export function Facts({ items, style }) {
   const rows = items.filter(Boolean);
+  // The label wraps before the amount does: half a number on each line reads as
+  // two numbers. Text, and a pair of amounts, may still wrap between words.
+  const whole = (x) => !x.text && !/\s\S*\s/.test(String(x.value).trim());
   return (
     <View style={style}>
       {rows.map((x, i) => (
         <View key={x.label} accessible accessibilityLabel={`${x.label}: ${x.value}`} style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, paddingVertical: 9, borderTopWidth: i || x.line ? StyleSheet.hairlineWidth : 0, borderTopColor: c('border') }}>
           <Text style={{ flexShrink: 1, fontSize: 15, fontFamily: ff.reg, color: c('fgMuted') }}>{x.label}</Text>
-          <Text style={[x.text ? { fontFamily: ff.med } : numText(x.value), { flexShrink: 1, fontSize: 15, textAlign: 'right', color: x.color || c('fg') }]}>{x.value}</Text>
+          <Text style={[x.text ? { fontFamily: ff.med } : numText(x.value), { flexShrink: whole(x) ? 0 : 1, maxWidth: '75%', fontSize: 15, textAlign: 'right', color: x.color || c('fg') }]}>{x.value}</Text>
         </View>
       ))}
     </View>

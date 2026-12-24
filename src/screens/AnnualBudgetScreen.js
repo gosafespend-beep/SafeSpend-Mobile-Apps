@@ -20,7 +20,7 @@ export default function AnnualBudgetScreen({ onNavigate }) {
   const [year, setYear] = useState(() => Math.min(period.year || thisYear, thisYear));
   const { data, error, reload } = useAnnualBudget(year);
   const { settings } = useSettings();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const scroller = useRef(null);
   const mc = (n) => moneyCompact(n, settings.currency);
   const m0 = (n) => money(n, { currency: settings.currency, cents: false });
@@ -40,7 +40,9 @@ export default function AnnualBudgetScreen({ onNavigate }) {
 
   // Both columns are drawn apart, so their heights grow together with the text.
   const grow = Math.min(fontScale || 1, 1.5);
-  const nameW = 124; const cellW = Math.round(66 * grow); const headH = Math.round(38 * grow); const rowH = Math.round(60 * grow);
+  const nameW = 124; const room = width - 2 * 14 - nameW - 3;
+  const cellW = Math.floor(room / Math.max(1, Math.floor(room / (62 * grow)))); // whole months, never half a one
+  const headH = Math.round(38 * grow); const rowH = Math.round(60 * grow);
   const rule = { borderTopWidth: 1, borderTopColor: c('border') };
   const short = (v) => (v < 10000 ? m0(v) : mc(v)); // whole units while they fit
   const cell = (v, limit) => {

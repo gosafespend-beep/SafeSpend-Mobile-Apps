@@ -15,6 +15,7 @@ import { toUsd } from '../lib/fx';
 import { useAccounts } from '../hooks/useAccounts';
 import { useCategories } from '../hooks/useCategories';
 import { currencySymbol } from '../lib/format';
+import { rowEdited, editedRow } from '../lib/editedRows';
 import { bumpRefresh } from '../contexts/RefreshContext';
 
 export default function TransactionEditSheet({ open, onClose, onSaved, txn, bottomInset = 0 }) {
@@ -56,6 +57,7 @@ export default function TransactionEditSheet({ open, onClose, onSaved, txn, bott
     if (!await run(() => mustSucceed(supabase.from(table).update(patch).eq('id', rawId)))) return;
     if (table === 'expenses' && note && category) rememberRule(user?.id, note, category);
     haptics.success();
+    rowEdited(editedRow(txn, patch, { categories: catData.expense, currency: accountId ? currency : null }));
     bumpRefresh(); if (onSaved) onSaved(); if (onClose) onClose();
   };
 

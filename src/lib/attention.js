@@ -57,8 +57,8 @@ export function buildAttention(input) {
     } else if (b.dueDay <= today + DUE_SOON_DAYS) {
       out.push({
         id: `bill-soon-${b.id}`, type: 'due', priority: 2, tone: 'warning', icon: 'calendar',
-        title: `${b.name} due soon`,
-        subtitle: b.dueDay === today ? 'Due today' : `Due in ${plural(b.dueDay - today, 'day')}`,
+        title: b.dueDay === today ? `${b.name} is due today` : `${b.name} is due in ${plural(b.dueDay - today, 'day')}`,
+        subtitle: 'Tap to pay it or mark it as paid',
         nav: 'bills',
       });
     }

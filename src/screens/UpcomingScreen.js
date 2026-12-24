@@ -60,7 +60,7 @@ function MonthGrid({ year, month, items, selected, onSelect }) {
               <Pressable
                 key={i} disabled={!list.length} onPress={() => onSelect(on ? null : iso)}
                 accessible={!!list.length} accessibilityRole="button" accessibilityState={{ selected: on }}
-                accessibilityLabel={`${formatDate(iso)}, ${list.map((x) => x.name).join(', ')}`}
+                accessibilityLabel={[formatDate(iso), ...list.map((x) => x.name)].join(', ')}
                 style={{ flex: 1, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 9, borderWidth: 1, borderColor: iso === today ? c('primary') : 'transparent', backgroundColor: on ? c('primary', 0.18) : 'transparent' }}
               >
                 <Text maxFontSizeMultiplier={1.3} style={{ fontSize: 13, fontFamily: list.length ? ff.semi : ff.reg, color: list.length ? c('fg') : c('fgMuted') }}>{d}</Text>

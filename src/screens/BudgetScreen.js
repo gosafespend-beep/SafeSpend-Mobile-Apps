@@ -90,7 +90,7 @@ export default function BudgetScreen() {
           <Facts style={{ marginTop: 6 }} items={[
             { label: 'Spent', value: `${m0(spent)} of ${m0(total)}` },
             unbudgetedSpent > 0 && { label: 'Spent without a budget', value: m0(unbudgetedSpent) },
-            income > 0 && { label: budgeted > income ? 'Budgets are above your income by' : 'Income not given a budget', value: m0(Math.abs(income - budgeted)), color: budgeted > income ? c('warning') : undefined },
+            income > 0 && { label: budgeted > income ? 'Budgets above your income' : 'Income not given a budget', value: m0(Math.abs(income - budgeted)), color: budgeted > income ? c('warning') : undefined },
           ]} />
           {months > 1 ? <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 4 }}>{`Monthly limits × ${months} months.`}</Text> : null}
         </Hero>

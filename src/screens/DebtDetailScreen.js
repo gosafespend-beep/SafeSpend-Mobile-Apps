@@ -7,6 +7,7 @@ import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { ScreenSkeleton } from '../components/Skeleton';
 import { money } from '../lib/format';
+import { wholePct } from '../lib/payoff';
 import { formatDate } from '../lib/date';
 import { useEntitlement } from '../contexts/EntitlementContext';
 import { useDebts } from '../hooks/useDebts';
@@ -34,7 +35,7 @@ export default function DebtDetailScreen({ debt, onClose }) {
         <Text accessibilityRole="header" style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg'), marginBottom: 10 }}>{d.name}</Text>
         <HeroAmount label="Left to pay" value={d.nativeCurrent} format={m} />
         <View style={{ marginTop: 12, marginBottom: 6 }}><ProgressBar value={pct} color={c('income')} height={8} /></View>
-        <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`${m(paid)} of ${m(d.nativeStarting)} paid (${Math.floor(pct)}%)`}</Text>
+        <Text style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted') }}>{`${m(paid)} of ${m(d.nativeStarting)} paid (${wholePct(pct)}%)`}</Text>
       </Hero>
 
       {clear ? null : <Button block size="lg" icon="plus" onPress={() => open('pay')}>Add a payment</Button>}

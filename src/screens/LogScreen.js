@@ -176,7 +176,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
           <View style={{ backgroundColor: c('bg'), paddingHorizontal: 18, paddingTop: 14, paddingBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: 13, fontFamily: ff.semi, color: c('fgMuted') }}>{item.label}</Text>
             <Text style={[num(500), { fontSize: 13, color: c('fgMuted') }]}>
-              {item.total.in > 0 ? <Text style={{ color: c('income') }}>{`${m(item.total.in, true)}  `}</Text> : null}
+              {item.total.in > 0 ? <Text style={{ color: c('income') }}>{`${m(item.total.in, true)}${item.total.out > 0 ? '  ' : ''}`}</Text> : null}
               {item.total.out > 0 ? `-${m(item.total.out)}` : null}
             </Text>
           </View>
@@ -223,7 +223,7 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
                 <Icon name={t.icon} size={17} color={iconColor} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={1}>{t.label}</Text>
+                <Text style={{ fontSize: 15, fontFamily: ff.med, color: c('fg') }} numberOfLines={2}>{t.label}</Text>
                 {subtitle ? <Text numberOfLines={1} style={{ fontSize: 13, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{subtitle}</Text> : null}
               </View>
               <Text style={[num(600), { fontSize: 15, color: income ? c('income') : c('fg') }]}>{`${income ? '+' : '-'}${mt(t)}`}</Text>
@@ -235,9 +235,20 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
     );
   };
 
+  // The day headings float only once the top of the list has scrolled away. The
+  // list draws the first one over the tabs when rows change before any scroll.
+  const topH = useRef(Infinity);
+  const [past, setPast] = useState(false);
+  const listed = loaded && items.length > 0;
+  useEffect(() => { if (!listed) setPast(false); }, [listed]);
+  const onScroll = (e) => {
+    onFabScroll(e);
+    setPast(e.nativeEvent.contentOffset.y >= topH.current);
+  };
+
   const ListHeader = (
-    <View style={{ paddingTop: 14 }}>
-      <View style={{ paddingHorizontal: 14, marginBottom: 4 }}><PeriodSelector /></View>
+    <View style={{ paddingTop: 14 }} onLayout={(e) => { topH.current = e.nativeEvent.layout.height; }}>
+      <View style={{ paddingHorizontal: 14, marginBottom: mode === 'all' ? 12 : 4 }}><PeriodSelector /></View>
       {/* Search — visibly a button, opens the full search screen */}
       <View style={{ paddingHorizontal: 14 }}>
         <Pressable
@@ -297,10 +308,10 @@ export default function LogScreen({ onOpenTxn, onSearch }) {
         keyExtractor={(item) => item.key}
         getItemType={(item) => item.kind}
         estimatedItemSize={60}
-        stickyHeaderIndices={stickyIndices}
+        stickyHeaderIndices={past ? stickyIndices : undefined}
         ListHeaderComponent={ListHeader}
-        onScroll={onFabScroll}
-        scrollEventThrottle={32}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: 96 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"

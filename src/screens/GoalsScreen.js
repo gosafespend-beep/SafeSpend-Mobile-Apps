@@ -94,13 +94,15 @@ export default function GoalsScreen({ onOpen }) {
     );
   };
 
+  const approx = data.goals.some((g) => g.currency !== settings.currency) ? '≈ ' : '';
+
   return (
     <View style={{ padding: 14, paddingBottom: 28, gap: 12 }}>
       {!data.goals.length ? (
         <EmptyState mascot="jar" title="What are you saving for?" message="A trip, a cushion, a laptop. What you set aside comes out of Safe to Spend, so you don’t spend it by accident." actionLabel="Set a goal" onAction={() => open('form')} />
       ) : (
         <Hero>
-          <HeroAmount label="Set aside for goals" value={data.totalCurrent} format={m0} note={`of ${m0(data.totalTarget)} in ${data.goals.length} goal${data.goals.length === 1 ? '' : 's'}`} />
+          <HeroAmount label="Set aside for goals" value={data.totalCurrent} format={(n) => `${approx}${m0(n)}`} note={`of ${m0(data.totalTarget)} in ${data.goals.length} goal${data.goals.length === 1 ? '' : 's'}`} />
         </Hero>
       )}
       {active.length || reached.length ? <SectionHeader title="In progress" action={<LinkButton icon="plus" onPress={() => open('form')}>Set a goal</LinkButton>} /> : null}

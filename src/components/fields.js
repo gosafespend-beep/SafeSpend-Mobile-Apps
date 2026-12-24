@@ -69,7 +69,7 @@ export function DayOfMonth({ value, onChange, label = 'Due on', hint }) {
           const selected = value === day;
           return (
             <Pressable key={day} onPress={() => { haptics.tap(); markDirty(); onChange(day); }} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={`Day ${day}`}
-              style={{ width: `${100 / 7}%`, height: 44, padding: 2 }}>
+              style={{ width: '14.2%', height: 44, padding: 2 }}>
               <View style={{ flex: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? c('primary') : c('surfaceSecondary') }}>
                 <Text maxFontSizeMultiplier={1.2} style={[num(selected ? 700 : 500), { fontSize: 13, color: selected ? c('onPrimary') : c('fg') }]}>{day}</Text>
               </View>

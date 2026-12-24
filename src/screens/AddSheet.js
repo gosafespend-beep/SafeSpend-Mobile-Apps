@@ -88,6 +88,10 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (accounts.length && !accounts.some((a) => a.id === accountId)) setAccountId(accounts[0].id); }, [accounts, accountId]);
 
+  // With one category there is nothing to choose.
+  const only = cats.length === 1 ? cats[0].name : '';
+  useEffect(() => { if (open && only && !category) setCategory(only); }, [open, only, category]);
+
   const changeType = (t) => { setType(t); setCategory(''); setGuessed(false); if (t === 'income') setSplits(null); };
   const pickCategory = (name) => { setCategory(name); setGuessed(false); setAi({ busy: false, error: null }); };
 
@@ -265,7 +269,7 @@ export default function AddSheet({ open, onClose, onSaved, bottomInset = 0, init
       ) : (
         <View>
           <CategoryField label={type === 'expense' ? 'Category' : 'Where from'} categories={cats} value={category} onChange={pickCategory} hint={guessed ? 'Filled in for you. Tap another to change it.' : undefined} />
-          {!category && note.trim().length > 2 ? (
+          {!category && cats.length > 1 && note.trim().length > 2 ? (
             <View style={{ alignSelf: 'flex-start', marginTop: 12 }}><LinkButton icon="sparkles" onPress={suggestCategory}>{ai.busy ? 'Thinking…' : 'Suggest a category'}</LinkButton></View>
           ) : null}
           {ai.error ? <FieldHint>{ai.error}</FieldHint> : null}

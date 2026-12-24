@@ -3,12 +3,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
-
-function initialsFrom(name, email) {
-  const src = (name || email || '?').trim();
-  const parts = src.split(/[\s@.]+/).filter(Boolean);
-  return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || src[0]?.toUpperCase() || '?';
-}
+import { realName, shownName, initialsFrom } from '../lib/displayName';
 
 export function useProfileInfo() {
   const { user } = useAuth();
@@ -18,24 +13,26 @@ export function useProfileInfo() {
   const { planLabel } = useEntitlement();
 
   const meta = user?.user_metadata || {};
-  const metaName = [meta.first_name, meta.last_name].filter(Boolean).join(' ').trim();
-  const [name, setName] = useState(metaName || (user?.email ? user.email.split('@')[0] : ''));
+  const [saved, setSaved] = useState('');
   const [avatarUrl, setAvatarUrl] = useState(meta.avatar_url || null);
   const email = user?.email || '';
+  const real = realName({ saved, meta, email });
+  const name = shownName(real, email);
 
   const reload = useCallback(async () => {
     if (!user) return;
     const { data } = await supabase.from('profiles').select('display_name, avatar_url').eq('user_id', user.id).maybeSingle();
-    if (data?.display_name) setName(data.display_name);
+    if (data?.display_name) setSaved(data.display_name);
     if (data?.avatar_url) setAvatarUrl(data.avatar_url);
   }, [user]);
 
   useEffect(() => { reload(); }, [reload]);
 
   return {
-    name: name || 'Your account',
+    name,
+    realName: real, // '' when all we have is an email address
     email,
-    initials: initialsFrom(name, email),
+    initials: initialsFrom(name),
     avatarUrl,
     plan: planLabel,
     currency: settings.currency,

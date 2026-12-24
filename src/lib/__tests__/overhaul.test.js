@@ -226,7 +226,7 @@ describe('finding subscriptions', () => {
   const e = (date, amount, over = {}) => ({ date, amount, native: amount, currency: 'USD', label: 'Netflix', category: 'Fun', ...over });
   const months = [e('2026-08-05', 10), e('2026-09-05', 10), e('2026-10-05', 11.5), e('2026-11-05', 11.5)];
   test('same payee, about monthly, about the same amount', () => {
-    const [s] = findSubscriptions(months);
+    const [s] = findSubscriptions(months, [], new Date(2026, 10, 20));
     expect(s).toMatchObject({ name: 'Netflix', count: 4, lastDate: '2026-11-05' });
     expect(s.priceHike.pct).toBe(15);
   });

@@ -45,7 +45,7 @@ describe('attention — bills', () => {
 
   it('says "Due today" rather than "in 0 days"', () => {
     const items = buildAttention({ ...base, today: on(12), bills: [{ id: 'b', name: 'Rent', dueDay: 12, isPaid: false }] });
-    expect(items[0].subtitle).toBe('Due today');
+    expect(items[0].title).toBe('Rent is due today');
   });
 
   it('gets the ordinal right on the teens', () => {
