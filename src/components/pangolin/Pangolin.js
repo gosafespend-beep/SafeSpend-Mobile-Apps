@@ -5,7 +5,7 @@ import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { onFlight } from '../../lib/flight';
 import { haptics } from '../../lib/haptics';
 import { PARTS } from './parts';
-import { ACTS, HELLO, JOINTS, SETTLE, TAPPED, lengthOf, nextIdle, restOf } from './acts';
+import { ACTS, HELLO, JOINTS, LIVELY, SETTLE, TAPPED, lengthOf, nextIdle, restOf } from './acts';
 import { useAwake } from './useAwake';
 
 /*
@@ -53,6 +53,18 @@ export default function Pangolin({ mood = 'safe', thing, height = 120, win = fal
     running.current.start();
   };
 
+  // It breathes all the while it is lively, then only as it blinks: endless
+  // breathing would redraw the screen 60 times a second for as long as it is open.
+  const since = useRef(0);
+  const breathing = useRef(null);
+  const breathe = (times) => {
+    const half = mood === 'steady' ? 1500 : 1050;
+    if (breathing.current) breathing.current.stop();
+    breathing.current = Animated.loop(Animated.sequence([timing(j.breath, 1, half), timing(j.breath, 0, half)]), { iterations: times || Math.ceil(LIVELY / (half * 2)) });
+    breathing.current.start();
+  };
+  const perkUp = () => { since.current = Date.now(); breathe(); };
+
   const awake = useAwake(reduced);
   const greeted = useRef(false);
   useEffect(() => {
@@ -63,22 +75,22 @@ export default function Pangolin({ mood = 'safe', thing, height = 120, win = fal
       return undefined;
     }
     if (!awake) return undefined;
-    const since = Date.now();
-    const breath = mood === 'steady' ? 1500 : 1050;
     let timer;
-    j.breath.setValue(0);
-    const breathing = Animated.loop(Animated.sequence([timing(j.breath, 1, breath), timing(j.breath, 0, breath)]));
-    breathing.start();
+    perkUp();
     const idle = () => {
-      const next = nextIdle(mood, Date.now() - since);
-      timer = setTimeout(() => { if (Date.now() >= busyUntil.current) play(next.act); idle(); }, Math.max(next.after, busyUntil.current - Date.now() + 500));
+      const next = nextIdle(mood, Date.now() - since.current);
+      timer = setTimeout(() => {
+        if (Date.now() >= busyUntil.current) play(next.act);
+        if (Date.now() - since.current > LIVELY) breathe(1);
+        idle();
+      }, Math.max(next.after, busyUntil.current - Date.now() + 500));
     };
     if (!greeted.current) {
       greeted.current = true;
       Animated.spring(j.pop, { toValue: 1, friction: 5.5, tension: 130, useNativeDriver: true }).start();
       timer = setTimeout(() => { play(win && mood === 'safe' ? 'cheer' : HELLO[mood]); idle(); }, 260);
     } else idle();
-    return () => { clearTimeout(timer); breathing.stop(); if (running.current) running.current.stop(); };
+    return () => { clearTimeout(timer); if (breathing.current) breathing.current.stop(); if (running.current) running.current.stop(); };
   }, [reduced, awake]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // On Home: watch an amount fly into the number, and be glad if it is income.
@@ -96,6 +108,7 @@ export default function Pangolin({ mood = 'safe', thing, height = 120, win = fal
   const poke = () => {
     haptics.tap();
     if (reduced) return;
+    if (Date.now() - since.current > LIVELY) perkUp();
     const list = TAPPED[mood];
     play(list[taps.current++ % list.length]);
   };

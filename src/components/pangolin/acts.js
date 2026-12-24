@@ -116,12 +116,12 @@ export const lengthOf = (name) => Math.max(...Object.values(ACTS[name]).map((k) 
 
 /**
  * When to do the next thing, and whether it may be more than a blink. Lively at
- * first; after LIVELY it only breathes and blinks, so that it never nags someone
+ * first; after LIVELY it only blinks, with a breath, so that it never nags someone
  * who has stopped to read.
  */
 export const LIVELY = 30000;
 export function nextIdle(mood, awakeFor, random = Math.random) {
   const lively = awakeFor < LIVELY;
   const list = lively ? IDLE[mood] || IDLE.safe : ['blink', 'blinkTwice'];
-  return { act: list[Math.floor(random() * list.length)], after: lively ? 700 + random() * 1500 : 2600 + random() * 3000 };
+  return { act: list[Math.floor(random() * list.length)], after: lively ? 700 + random() * 1500 : 4000 + random() * 4000 };
 }
