@@ -194,6 +194,10 @@ describe('onboarding — mascot', () => {
     });
   });
 
+  it('turns her towards her own speech bubble, which is on her right', () => {
+    expect(src('screens/WelcomeScreen.js')).toMatch(/<Mascot name="hello"[^>]*facing="right"/);
+  });
+
   it('uses PNG, not WebP', () => {
     expect(scene + parts).not.toMatch(/\.webp/);
   });

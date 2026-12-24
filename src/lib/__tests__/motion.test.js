@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { setMonthStatus, monthIsTight } from '../mood';
-import { ACTS, HELLO, IDLE, JOINTS, JOYFUL, LIVELY, REST, TAPPED, lengthOf, nextIdle } from '../../components/pangolin/acts';
+import { ACTS, HELLO, IDLE, JOINTS, JOYFUL, LIVELY, REST, TAPPED, lengthOf, nextIdle, restOf, talkOf } from '../../components/pangolin/acts';
 import { mergeRows } from '../flow';
 import { shouldFly, inView, fly, onFlight, setFlightTarget, untilLanding } from '../flight';
 
@@ -86,10 +86,15 @@ describe('the pangolin', () => {
     }));
   });
   it('is never joyful in a tight month', () => {
-    ['caution', 'steady'].forEach((m) => [...IDLE[m], ...TAPPED[m], HELLO[m]].forEach((a) => {
+    ['caution', 'steady'].forEach((m) => [...IDLE[m], ...TAPPED[m], HELLO[m], talkOf(m), 'notice'].forEach((a) => {
       expect(JOYFUL).not.toContain(a);
       ['joy', 'open', 'hop', 'toss', 'ball'].forEach((joint) => expect(ACTS[a][joint]).toBeUndefined());
     }));
+  });
+  it('faces the reader at rest, and only ever turns aside for a moment', () => {
+    moods.filter((m) => m !== 'steady').forEach((m) => expect(restOf(m, 'you')).toBe(1));
+    Object.values(ACTS).forEach((act) => expect((act.you || []).reduce((n, [, ms]) => n + ms, 0)).toBeLessThan(1300));
+    Object.values(IDLE).forEach((list) => expect(list.filter((a) => ACTS[a].you).length / list.length).toBeLessThan(0.3));
   });
   it('keeps every act short', () => {
     Object.keys(ACTS).forEach((a) => expect(lengthOf(a)).toBeLessThan(2600));

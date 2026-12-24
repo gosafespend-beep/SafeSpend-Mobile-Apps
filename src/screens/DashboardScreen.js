@@ -9,9 +9,11 @@ import { Reveal } from '../components/motion';
 import { setFlightTarget, untilLanding } from '../lib/flight';
 import { InsightsCard } from '../components/InsightsCard';
 import Mascot from '../components/Mascot';
+import { TallySays } from '../components/TallySays';
 import { ErrorState } from '../components/ErrorState';
 import { ScreenSkeleton } from '../components/Skeleton';
 import { generateInsights } from '../lib/insights';
+import { tallySays } from '../lib/tallySays';
 import { money, moneyCompact } from '../lib/format';
 import { formatDate, daysUntil } from '../lib/date';
 import { hasNotificationPermission, requestNotifPermission, syncNotifications } from '../lib/notifications';
@@ -78,7 +80,7 @@ const STATUS = {
 };
 
 /** The number people open the app for. Tapping it shows the sum behind it. */
-function SafeToSpend({ available, approx, m, onOpen, onAddAccount }) {
+function SafeToSpend({ available, approx, m, lines, onAct, onOpen, onAddAccount }) {
   if (available.status === 'new') {
     return (
       <Hero style={{ alignItems: 'center', gap: 8 }}>
@@ -92,8 +94,8 @@ function SafeToSpend({ available, approx, m, onOpen, onAddAccount }) {
   const s = STATUS[available.status] || STATUS.safe;
   const amount = `${approx}${m(available.availableToSpend)}`;
   return (
-    <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`Safe to Spend, ${amount}. ${available.statusMessage}`} accessibilityHint="Shows how this is worked out" style={({ pressed }) => pressed && { opacity: 0.88 }}>
-      <Hero tone={c(s.tone)}>
+    <Hero tone={c(s.tone)}>
+      <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`Safe to Spend, ${amount}. ${available.statusMessage}`} accessibilityHint="Shows how this is worked out" style={({ pressed }) => pressed && { opacity: 0.88 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 4 }}>
           <Text style={{ flexShrink: 1, fontSize: 15, fontFamily: ff.semi, color: c('fg') }}>Safe to Spend</Text>
           <Badge variant={s.badge}>{s.label}</Badge>
@@ -101,21 +103,15 @@ function SafeToSpend({ available, approx, m, onOpen, onAddAccount }) {
         <View ref={setFlightTarget} collapsable={false}>
           <HeroAmount value={available.availableToSpend} format={(n) => `${approx}${m(n)}`} color={c(s.tone)} size={40} wait={untilLanding} />
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-          <View style={{ flex: 1, alignSelf: 'center' }}>
-            <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: ff.med, color: c('fg'), marginTop: 4 }}>
-              {available.dailySafe > 0 ? `${m(available.dailySafe)} a day for ${available.daysRemaining} day${available.daysRemaining === 1 ? '' : 's'}` : available.statusMessage}
-            </Text>
-            {available.dailySafe > 0 ? <Text style={{ fontSize: 13, lineHeight: 19, fontFamily: ff.reg, color: c('fgMuted'), marginTop: 2 }}>{available.statusMessage}</Text> : null}
-          </View>
-          <Mascot name={s.mascot} height={88} watch />
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: c('border') }}>
-          <Text style={{ flex: 1, fontSize: 13, fontFamily: ff.semi, color: c('primary') }}>How this is worked out</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+          <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, fontFamily: ff.med, color: c('fg') }}>
+            {available.dailySafe > 0 ? `${m(available.dailySafe)} a day for ${available.daysRemaining} day${available.daysRemaining === 1 ? '' : 's'}` : available.statusMessage}
+          </Text>
           <Icon name="chevronRight" size={16} color={c('primary')} />
         </View>
-      </Hero>
-    </Pressable>
+      </Pressable>
+      <TallySays lines={lines} mascot={s.mascot} onAct={onAct} />
+    </Hero>
   );
 }
 
@@ -210,12 +206,14 @@ export default function DashboardScreen({ onOpenTxn, onGoTab, onAdd }) {
   const spentIn = categories.filter((k) => k.total > 0);
   const totalSpent = spentIn.reduce((s, k) => s + k.total, 0);
   const budgets = categories.filter((k) => k.budget > 0);
+  const lines = tallySays({ data, m, canWrite });
+  const act = (line) => (line.add ? onAdd && onAdd() : go(line.route));
 
   return (
     <Reveal y={6} style={{ padding: 14, paddingBottom: 28, gap: 14 }}>
       <Text accessibilityRole="header" numberOfLines={2} style={{ fontSize: 17, fontFamily: ff.semi, color: c('fg') }}>{`${greeting}${firstName ? `, ${firstName}` : ''}`}</Text>
 
-      <SafeToSpend available={available} approx={approx} m={m} onOpen={() => go('safe-to-spend')} onAddAccount={() => go('accounts')} />
+      <SafeToSpend available={available} approx={approx} m={m} lines={lines} onAct={act} onOpen={() => go('safe-to-spend')} onAddAccount={() => go('accounts')} />
 
       {notice}
       {prefs && prefs[K.checklist] !== 'true' && steps.some((s) => !s.done) ? <SetupCard steps={steps} onDismiss={() => dismiss(K.checklist)} /> : null}
@@ -234,7 +232,7 @@ export default function DashboardScreen({ onOpenTxn, onGoTab, onAdd }) {
         <StatCard label="Out this month" variant="expense" amount={totalExpenses} format={(n) => `${approx}${mc(n)}`} subtitle={totalIncome > 0 ? `${net >= 0 ? `${mc(net)} kept` : `${mc(-net)} more than in`}` : undefined} onPress={() => go('reports')} />
       </View>
 
-      <InsightsCard insights={generateInsights(data)} />
+      <InsightsCard insights={generateInsights(data).filter((x) => x.title !== lines[0].covers)} />
 
       {budgets.length ? (
         <Card title="Budgets" action={<LinkButton onPress={() => go('budget')} label="Open budgets">See all</LinkButton>}>
