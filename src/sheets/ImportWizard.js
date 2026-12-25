@@ -108,7 +108,7 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
 
   // Sheet path: apply the column mapping, then best-effort AI-categorize blanks.
   const goPreview = async () => {
-    const rows = rowsToTransactions(file.rows, mapping);
+    const rows = rowsToTransactions(file.rows, mapping, settings.dateFormat !== 'MM/DD/YYYY');
     if (mapping.date < 0) { Alert.alert('Which column has the date?', 'Choose it above and try again.'); return; }
     if (mapping.amount < 0 && mapping.debit < 0 && mapping.credit < 0) { Alert.alert('Which column has the amount?', 'Choose Amount, or Money out and Money in.'); return; }
     if (rows.length === 0) { Alert.alert('Nothing found', 'No rows fit these columns. Check your choices.'); return; }
@@ -144,7 +144,11 @@ export default function ImportWizard({ open, onClose, onDone, categories = [], c
       show(`${added} ${added === 1 ? 'entry' : 'entries'} added${skipped > 0 ? `, ${skipped} you already had` : ''}`);
       onDone && onDone();
       close();
-    } catch (e) { Alert.alert('Nothing was imported', why(e)); setStep('preview'); setBusy(false); }
+    } catch (e) {
+      if (e?.added) bump();
+      Alert.alert(e?.added ? `Only ${e.added} of ${items.length} were added` : 'Nothing was imported', e?.added ? 'Try again to add the rest. The ones already in are skipped.' : why(e));
+      setStep('preview'); setBusy(false);
+    }
   };
 
   const title = { mapping: 'Match the columns', extracting: 'Reading your file', preview: 'Check before adding', importing: 'Check before adding' }[step] || 'Import from a file';

@@ -11,6 +11,8 @@ import { queryAll, mustSucceed, allRows, isNetworkError } from './query';
 import { fetchRates, convert as convertFx, toUsd } from './fx';
 import { transactionsCsv } from './transactionsCsv';
 import { loadRules, applyRules } from './merchantRules';
+import { parseCsv, fromHeadings, autoMapColumns, isDayFirst, readDate, onlyNew } from './importFile';
+import { forOwner, fitTable, hasTwins } from './backupRows';
 
 // Minimal base64 -> Uint8Array (RN has no Buffer/atob for binary uploads).
 function base64ToBytes(b64) {
@@ -104,90 +106,69 @@ export async function pickAndValidateBackup() {
  * person with neither copy. Throws on the first failure, naming the table.
  */
 export async function importBackup(userId, data, mode = 'merge') {
+  const mine = forOwner(data, TABLES, userId);
+  const ids = new Map();
+  const kept = {};
   for (const t of TABLES) {
-    const rows = Array.isArray(data[t]) ? data[t] : [];
+    const label = t.replace(/_/g, ' ');
+    const stopped = (error) => new Error(`${isNetworkError(error) ? 'The connection dropped' : 'Something went wrong'} while adding your ${label}. Nothing you already had was deleted. Try again to finish.`);
+    let current = [];
+    if (mine[t].length && hasTwins(t)) {
+      const read = await allRows(() => supabase.from(t).select('*').eq('user_id', userId));
+      if (read.error) throw stopped(read.error);
+      current = read.data || [];
+    }
+    const rows = fitTable(t, mine[t], current, ids);
+    kept[t] = new Set(rows.map((r) => r.id));
     for (let i = 0; i < rows.length; i += 500) {
-      const owned = rows.slice(i, i + 500).map((r) => ({ ...r, user_id: userId }));
-      const { error } = await supabase.from(t).upsert(owned, { onConflict: 'id' });
-      if (error) throw new Error(`${isNetworkError(error) ? 'The connection dropped' : 'Something went wrong'} while adding your ${t.replace(/_/g, ' ')}. Nothing you already had was deleted. Try again to finish.`);
+      const { error } = await supabase.from(t).upsert(rows.slice(i, i + 500), { onConflict: 'id' });
+      if (error) throw stopped(error);
     }
   }
   if (mode !== 'replace') return;
   for (const t of [...TABLES].reverse()) {
-    const keep = new Set((Array.isArray(data[t]) ? data[t] : []).map((r) => r.id));
     const current = await fetchTable(t, userId);
-    const extra = current.map((r) => r.id).filter((id) => !keep.has(id));
+    const extra = current.map((r) => r.id).filter((id) => !kept[t].has(id));
     for (let i = 0; i < extra.length; i += 200) {
       await mustSucceed(supabase.from(t).delete().in('id', extra.slice(i, i + 200)));
     }
   }
 }
 
-// Split one CSV line, honoring double-quoted fields that may contain commas.
-function parseCsvLine(line) {
-  const out = [];
-  let cur = '';
-  let inQ = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQ) {
-      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-      else if (ch === '"') inQ = false;
-      else cur += ch;
-    } else if (ch === '"') inQ = true;
-    else if (ch === ',') { out.push(cur); cur = ''; }
-    else cur += ch;
-  }
-  out.push(cur);
-  return out.map((s) => s.trim());
-}
-
-const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
-const findCol = (headers, names) => headers.findIndex((h) => names.includes(norm(h)));
-
-// Signature used to detect an already-imported transaction: same account, same
-// day, same rounded amount, same type. Note is intentionally excluded
-// (statements and the account's own ledger often word the same charge
-// differently); account IS included so two genuinely distinct same-day,
-// same-amount transactions on different accounts never dedupe each other.
-const txnSig = (accountId, type, date, amount) => `${accountId || ''}|${type}|${date}|${Math.round(Number(amount || 0) * 100)}`;
-
 /**
  * Insert parsed transactions into expenses/incomes for the user.
  *  - `accountId` attaches them to a real account so they move balances / net worth
  *    / safe-to-spend (without it, imported rows were invisible to balances).
- *  - Rows already present (same day+amount+type) are skipped so re-importing an
- *    overlapping statement doesn't double-count.
+ *  - Rows already present are skipped so re-importing an overlapping statement
+ *    doesn't double-count (see onlyNew).
  *  - `toUsdFn(amount)` (optional) stamps each row's USD value at entry for
  *    historical-FX stability; returns null when the rate is unknown.
  */
 export async function importCSVTransactions(userId, rows, accountId = null, toUsdFn = null) {
-  // Build the existing-signature set across the import's date span for dedupe.
   const dates = rows.map((r) => r.date).filter(Boolean).sort();
-  let existing = new Set();
+  const there = {};
   if (dates.length) {
-    const [{ data: ex }, { data: inc }] = await queryAll([
+    const [ex, inc] = await queryAll([
       allRows(() => supabase.from('expenses').select('id, amount, date, account_id').eq('user_id', userId).gte('date', dates[0]).lte('date', dates[dates.length - 1])),
       allRows(() => supabase.from('incomes').select('id, amount, date, account_id').eq('user_id', userId).gte('date', dates[0]).lte('date', dates[dates.length - 1])),
     ]);
-    (ex || []).forEach((e) => existing.add(txnSig(e.account_id, 'expense', e.date, e.amount)));
-    (inc || []).forEach((i) => existing.add(txnSig(i.account_id, 'income', i.date, i.amount)));
+    there.expenses = ex.data || [];
+    there.incomes = inc.data || [];
   }
-
-  const fresh = [];
-  let skipped = 0;
-  for (const r of rows) {
-    const sig = txnSig(accountId, r.type, r.date, r.amount);
-    if (existing.has(sig)) { skipped += 1; continue; }
-    existing.add(sig); // guard against duplicates within the same file
-    fresh.push(r);
-  }
+  const { fresh, skipped } = onlyNew(rows, accountId, there);
 
   const stamp = (amt) => (toUsdFn ? { amount_usd: toUsdFn(amt) } : {});
   const expenses = fresh.filter((r) => r.type === 'expense').map((r) => ({ user_id: userId, amount: r.amount, category: r.category, note: r.note || null, date: r.date, account_id: accountId, ...stamp(r.amount) }));
   const incomes = fresh.filter((r) => r.type === 'income').map((r) => ({ user_id: userId, amount: r.amount, source: r.category, category: r.category, note: r.note || null, date: r.date, account_id: accountId, ...stamp(r.amount) }));
-  if (expenses.length) { const { error } = await supabase.from('expenses').insert(expenses); if (error) throw error; }
-  if (incomes.length) { const { error } = await supabase.from('incomes').insert(incomes); if (error) throw error; }
+  let added = 0;
+  for (const [table, list] of [['expenses', expenses], ['incomes', incomes]]) {
+    for (let i = 0; i < list.length; i += 500) {
+      const part = list.slice(i, i + 500);
+      const { error } = await supabase.from(table).insert(part);
+      if (error) { error.added = added; throw error; } // so the person hears what did go in
+      added += part.length;
+    }
+  }
   return { expenses: expenses.length, incomes: incomes.length, skipped };
 }
 
@@ -236,26 +217,8 @@ export async function duplicateLastTransaction(userId) {
   return inc.note || inc.source || 'Income';
 }
 
-const toISODate = (v) => {
-  const s = String(v ?? '').trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const d = new Date(s);
-  return isNaN(d) ? null : toLocalISODate(d);
-};
+const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
 const absNum = (v) => parseAmount(v);
-
-/** Auto-detect the column index for each transaction field from header names. */
-export function autoMapColumns(headers) {
-  return {
-    date: findCol(headers, ['date', 'transactiondate', 'posteddate']),
-    amount: findCol(headers, ['amount', 'value']),
-    type: findCol(headers, ['type', 'transactiontype']),
-    category: findCol(headers, ['category', 'source']),
-    note: findCol(headers, ['note', 'description', 'memo', 'details', 'narration']),
-    debit: findCol(headers, ['debit', 'withdrawal', 'moneyout']),
-    credit: findCol(headers, ['credit', 'deposit', 'moneyin']),
-  };
-}
 
 /**
  * Pick a statement file for the import wizard. Handles two shapes:
@@ -292,14 +255,16 @@ export async function readTransactionFile() {
     const b64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
     // Loaded here, not at the top: its tables of old alphabets took 0.4 s of every launch.
     const XLSX = require('xlsx');
-    const wb = XLSX.read(b64, { type: 'base64' });
+    // A plain Excel date is shown American style whatever the file's country; ask for ours.
+    const wb = XLSX.read(b64, { type: 'base64', dateNF: 'yyyy-mm-dd' });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     rows2d = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
   } else {
     const text = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.UTF8 });
-    rows2d = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim().length).map(parseCsvLine);
+    rows2d = parseCsv(text);
   }
   rows2d = rows2d.filter((r) => Array.isArray(r) && r.some((cell) => String(cell ?? '').trim().length));
+  rows2d = fromHeadings(rows2d);
   if (rows2d.length < 2) throw new Error('The file has no data rows.');
 
   const headers = rows2d[0].map((h) => String(h ?? ''));
@@ -404,20 +369,26 @@ export async function autoCategorizeRows(rows, categories, { currency = 'USD', c
   return out;
 }
 
-/** Apply a column mapping to raw rows → normalized transactions. */
-export function rowsToTransactions(rows, mapping) {
+/**
+ * Apply a column mapping to raw rows → normalized transactions. `dayFirst` is
+ * how this person writes dates, for a file that doesn't settle it itself.
+ */
+export function rowsToTransactions(rows, mapping, dayFirst = true) {
   const out = [];
+  const days = mapping.date >= 0 && isDayFirst(rows.map((r) => r[mapping.date]), dayFirst);
+  // One column of plain amounts with no minus anywhere is a list of spending.
+  const allSpent = mapping.type < 0 && mapping.amount >= 0 && !rows.some((r) => parseAmount(r[mapping.amount], { allowNegative: true }) < 0);
   for (const cols of rows) {
-    const date = mapping.date >= 0 ? toISODate(cols[mapping.date]) : null;
+    const date = mapping.date >= 0 ? readDate(cols[mapping.date], days) : null;
     if (!date) continue;
     let amount = 0; let type = 'expense';
     if (mapping.amount >= 0 && String(cols[mapping.amount] ?? '').trim()) {
       const rawNum = parseAmount(cols[mapping.amount], { allowNegative: true });
       amount = Math.abs(rawNum);
       const t = mapping.type >= 0 ? norm(cols[mapping.type]) : '';
-      if (t.includes('income') || t.includes('credit') || t.includes('deposit')) type = 'income';
-      else if (t.includes('expense') || t.includes('debit')) type = 'expense';
-      else type = rawNum >= 0 ? 'income' : 'expense';
+      if (/income|credit|deposit|^cr$/.test(t)) type = 'income';
+      else if (/expense|debit|withdraw|payment|^dr$/.test(t)) type = 'expense';
+      else type = rawNum < 0 || allSpent ? 'expense' : 'income';
     } else {
       const debit = mapping.debit >= 0 ? absNum(cols[mapping.debit]) : 0;
       const credit = mapping.credit >= 0 ? absNum(cols[mapping.credit]) : 0;
