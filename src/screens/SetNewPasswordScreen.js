@@ -3,7 +3,7 @@ import { View, Text, Alert } from 'react-native';
 import { KeyboardRoom } from '../components/KeyboardRoom';
 import { c, ff } from '../theme/tokens';
 import { Input, Button, LinkButton } from '../components';
-import { MIN_PASSWORD, authErrorText, passwordStrength } from '../lib/authText';
+import { PASSWORD_RULE, authErrorText, passwordNeeds, passwordStrength } from '../lib/authText';
 import { useAuth } from '../contexts/AuthContext';
 
 /** Shown after a password-reset deep link opens the app (recovery session). */
@@ -15,7 +15,7 @@ export default function SetNewPasswordScreen({ topInset = 0 }) {
 
   const submit = async () => {
     setError('');
-    if (next.length < MIN_PASSWORD) { setError(`Use at least ${MIN_PASSWORD} characters.`); return; }
+    if (passwordNeeds(next)) { setError(`${passwordNeeds(next)}.`); return; }
     setBusy(true);
     const { error: e } = await updatePasswordFromReset(next);
     setBusy(false);
@@ -30,7 +30,7 @@ export default function SetNewPasswordScreen({ topInset = 0 }) {
         <Text accessibilityRole="header" style={{ fontSize: 22, fontFamily: ff.bold, color: c('fg'), letterSpacing: -0.3, marginBottom: 20 }}>Choose a new password</Text>
 
         <View style={{ gap: 14 }}>
-          <Input label="New password" placeholder={`At least ${MIN_PASSWORD} characters`} value={next} onChange={setNext} secure autoComplete="new-password" textContentType="newPassword" hint={passwordStrength(next)?.label} />
+          <Input label="New password" placeholder={PASSWORD_RULE} value={next} onChange={setNext} secure autoComplete="new-password" textContentType="newPassword" hint={passwordStrength(next)?.label} />
           {error ? <Text style={{ color: c('expense'), fontSize: 15, lineHeight: 21, fontFamily: ff.med }} accessibilityLiveRegion="polite">{error}</Text> : null}
           <Button block size="lg" onPress={submit} disabled={busy}>{busy ? 'Saving…' : 'Save password'}</Button>
         </View>

@@ -2,13 +2,25 @@ import { isNetworkError } from './query';
 
 export const MIN_PASSWORD = 8;
 
-/** Length matters most, then variety. Said in words as well as in colour. */
+// The server turns away anything short of this, so the app says it up front.
+export const PASSWORD_RULE = 'A capital, a number and a symbol';
+const WANTS = [[/[a-z]/, 'a small letter'], [/[A-Z]/, 'a capital letter'], [/\d/, 'a number'], [/[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/, 'a symbol, such as !']];
+
+/** What a new password still lacks, as a sentence; null when it will be accepted. */
+export function passwordNeeds(pw) {
+  const p = pw || '';
+  if (p.length < MIN_PASSWORD) return `${MIN_PASSWORD - p.length} more character${MIN_PASSWORD - p.length === 1 ? '' : 's'} needed`;
+  const missing = WANTS.filter(([r]) => !r.test(p)).map(([, w]) => w);
+  return missing.length ? `Add ${missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}` : missing[0]}` : null;
+}
+
+/** Said in words as well as in colour. */
 export function passwordStrength(pw) {
   if (!pw) return null;
-  if (pw.length < MIN_PASSWORD) return { score: 1, label: `${MIN_PASSWORD - pw.length} more character${MIN_PASSWORD - pw.length === 1 ? '' : 's'} needed`, tone: 'fgMuted' };
-  const variety = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
-  const score = Math.min(4, 1 + (pw.length >= 12 ? 1 : 0) + (pw.length >= 16 ? 1 : 0) + (variety >= 3 ? 1 : 0));
-  return score >= 3 ? { score, label: 'Strong password', tone: 'income' } : score === 2 ? { score, label: 'Good password', tone: 'income' } : { score, label: 'Easy to guess. A longer one is safer.', tone: 'warning' };
+  const needs = passwordNeeds(pw);
+  if (needs) return { score: 1, label: needs, tone: 'fgMuted' };
+  const score = 2 + (pw.length >= 12 ? 1 : 0) + (pw.length >= 16 ? 1 : 0);
+  return { score, label: score >= 3 ? 'Strong password' : 'Good password', tone: 'income' };
 }
 
 // The server's own wording is for developers. Anything unknown gets a plain
@@ -21,7 +33,7 @@ export function authErrorText(error) {
   if (m.includes('already registered') || m.includes('already been registered')) return 'There is already an account with this email. Sign in instead.';
   if (m.includes('should be different') || m.includes('same password')) return 'That is your current password. Choose a new one.';
   if (m.includes('current password') || m.includes('incorrect')) return 'Your current password is not right.';
-  if (m.includes('password should be') || m.includes('weak')) return 'Choose a longer password, with more than letters in it.';
+  if (m.includes('password should') || m.includes('weak')) return `Use at least ${MIN_PASSWORD} characters, with a small letter, a capital, a number and a symbol.`;
   if (m.includes('validate email') || m.includes('invalid format') || m.includes('is invalid')) return 'That email address doesn’t look right.';
   if (m.includes('rate limit') || m.includes('too many') || m.includes('security purposes')) return 'Too many tries. Wait a minute, then try again.';
   return 'That didn’t work. Please try again.';

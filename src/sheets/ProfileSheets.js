@@ -3,7 +3,7 @@ import { FormSheet } from '../components/FormSheet';
 import { Input } from '../components';
 import { supabase } from '../lib/supabase';
 import { failureText } from '../lib/confirm';
-import { MIN_PASSWORD, authErrorText, passwordStrength } from '../lib/authText';
+import { PASSWORD_RULE, authErrorText, passwordNeeds, passwordStrength } from '../lib/authText';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { bumpRefresh } from '../contexts/RefreshContext';
@@ -19,7 +19,7 @@ export function ChangePasswordSheet({ open, onClose, onSaved, bottomInset = 0 })
 
   const save = async () => {
     if (!current) { setError('Enter the password you use now.'); return; }
-    if (next.length < MIN_PASSWORD) { setError(`Use at least ${MIN_PASSWORD} characters for the new one.`); return; }
+    if (passwordNeeds(next)) { setError(`${passwordNeeds(next)}.`); return; }
     setSaving(true); setError('');
     const { error: e } = await updatePassword(current, next);
     setSaving(false);
@@ -33,7 +33,7 @@ export function ChangePasswordSheet({ open, onClose, onSaved, bottomInset = 0 })
     <FormSheet free open={open} onClose={onClose} title="Change password" onSave={save} saving={saving} saveLabel="Change password" error={error} bottomInset={bottomInset}>
       <Input label="Your password now" value={current} onChange={setCurrent} secure autoComplete="current-password" />
       {/* No second box: the eye shows what was typed. */}
-      <Input label="New password" placeholder={`At least ${MIN_PASSWORD} characters`} value={next} onChange={setNext} secure autoComplete="new-password" textContentType="newPassword" hint={passwordStrength(next)?.label} />
+      <Input label="New password" placeholder={PASSWORD_RULE} value={next} onChange={setNext} secure autoComplete="new-password" textContentType="newPassword" hint={passwordStrength(next)?.label} />
     </FormSheet>
   );
 }

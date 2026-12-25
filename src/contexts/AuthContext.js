@@ -112,11 +112,20 @@ export function AuthProvider({ children }) {
   };
 
   const signUp = async (email, password, firstName, lastName) => {
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: { data: { first_name: firstName, last_name: lastName }, emailRedirectTo: redirectTo },
     });
+    // An address that already has an account comes back as a success with no
+    // way to sign in attached, and no email goes out.
+    if (!error && data?.user && !data.session && data.user.identities?.length === 0) return { error: new Error('User already registered') };
+    return { error, signedIn: !!data?.session };
+  };
+
+  /** Sends the confirmation link again, to someone who can't sign in yet. */
+  const resendConfirmation = async (email) => {
+    const { error } = await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } });
     return { error };
   };
 
@@ -289,7 +298,7 @@ export function AuthProvider({ children }) {
     <AuthContext.Provider
       value={{
         user, session, loading, mfaRequired, recovery, provider,
-        signIn, signUp, signInWithGoogle, signInWithApple, signOut, resetPassword,
+        signIn, signUp, resendConfirmation, signInWithGoogle, signInWithApple, signOut, resetPassword,
         updatePassword, updatePasswordFromReset, clearRecovery,
         enrollMFA, challengeMFA, verifyMFA, getMFAFactors, unenrollMFA,
         checkMFARequired, setMfaVerified, isEmailVerified,

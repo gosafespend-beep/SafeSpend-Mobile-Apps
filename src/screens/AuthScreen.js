@@ -7,7 +7,7 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import { c, ff, currentThemeMode } from '../theme/tokens';
 import { Input, Button, Icon, LinkButton } from '../components';
 import { Segmented } from '../components/Segmented';
-import { MIN_PASSWORD, passwordStrength, authErrorText } from '../lib/authText';
+import { PASSWORD_RULE, passwordNeeds, passwordStrength, authErrorText } from '../lib/authText';
 import { useAuth } from '../contexts/AuthContext';
 import { track } from '../lib/analytics';
 import { useBackButton } from '../hooks/useBackButton';
@@ -31,7 +31,7 @@ function GoogleMark() {
 
 export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBackToWelcome }) {
   const insets = useSafeAreaInsets();
-  const { signIn, signUp, signInWithGoogle, signInWithApple, resetPassword } = useAuth();
+  const { signIn, signUp, resendConfirmation, signInWithGoogle, signInWithApple, resetPassword } = useAuth();
   const [mode, setMode] = useState(initialMode === 'signup' ? 'signup' : 'signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -39,10 +39,11 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [waiting, setWaiting] = useState(''); // the address a confirmation link went to
 
   const strength = passwordStrength(password);
   const signup = mode === 'signup';
-  const switchMode = (next) => { setMode(next); setError(''); setNotice(''); };
+  const switchMode = (next) => { setMode(next); setError(''); setNotice(''); setWaiting(''); };
   useBackButton(() => { if (!signup) return false; switchMode('signin'); return true; });
 
   const handleEmail = async () => {
@@ -53,30 +54,41 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
     }
     // Enforced on sign-up only — existing accounts may predate this minimum and
     // must still be able to sign in.
-    if (mode === 'signup' && password.length < MIN_PASSWORD) {
-      setError(`Use at least ${MIN_PASSWORD} characters for your password.`);
+    if (mode === 'signup' && passwordNeeds(password)) {
+      setError(`Your password isn’t ready yet. ${passwordNeeds(password)}.`);
       return;
     }
     setBusy(true);
     if (mode === 'signin') {
       const { error } = await signIn(email.trim(), password);
-      if (error) setError(authErrorText(error));
-      else track('signin', { method: 'email' });
+      if (error) {
+        setError(authErrorText(error));
+        if (/not confirmed/i.test(error.message || '')) setWaiting(email.trim());
+      } else track('signin', { method: 'email' });
       // success: RootNavigator's session gate advances automatically.
     } else {
       // One name field is friendlier than two at the highest-drop-off moment; the
       // first token is the given name, the rest (if any) the family name.
       const parts = fullName.trim().split(/\s+/).filter(Boolean);
-      const { error } = await signUp(email.trim(), password, parts[0] || '', parts.slice(1).join(' '));
+      const { error, signedIn } = await signUp(email.trim(), password, parts[0] || '', parts.slice(1).join(' '));
       if (error) setError(authErrorText(error));
       else {
         track('signup', { method: 'email' });
-        // Inline, not an Alert: if email confirmation is required there's no session
-        // yet, so the user stays on this screen and needs the message to persist.
-        setNotice('We sent you an email. Open the link in it to finish, then sign in.');
+        // Inline, not an Alert: until the link is opened there is no session, so
+        // the user stays on this screen and needs the message to persist.
+        if (!signedIn) { setNotice(`We sent a link to ${email.trim()}. Open it on this phone to finish. If it isn’t there in a minute, look in spam.`); setWaiting(email.trim()); }
       }
     }
     setBusy(false);
+  };
+
+  const sendAgain = async () => {
+    setError('');
+    setBusy(true);
+    const { error } = await resendConfirmation(waiting);
+    setBusy(false);
+    if (error) setError(authErrorText(error));
+    else setNotice(`Sent again to ${waiting}. Use the newest link.`);
   };
 
   const handleGoogle = async () => {
@@ -124,7 +136,7 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
       <View style={{ gap: 14 }}>
         {signup ? <Input label="First name (optional)" placeholder="What should we call you?" value={fullName} onChange={setFullName} autoComplete="name" textContentType="name" autoCapitalize="words" /> : null}
         <Input label="Email" placeholder="you@example.com" value={email} onChange={setEmail} keyboardType="email-address" autoComplete="email" textContentType="username" autoCapitalize="none" autoCorrect={false} />
-        <Input label="Password" placeholder={signup ? `At least ${MIN_PASSWORD} characters` : ''} value={password} onChange={setPassword} secure autoComplete={signup ? 'new-password' : 'current-password'} textContentType={signup ? 'newPassword' : 'password'} onSubmitEditing={handleEmail} />
+        <Input label="Password" placeholder={signup ? PASSWORD_RULE : ''} value={password} onChange={setPassword} secure autoComplete={signup ? 'new-password' : 'current-password'} textContentType={signup ? 'newPassword' : 'password'} onSubmitEditing={handleEmail} />
         {signup && strength ? (
           <View style={{ marginTop: -6, gap: 6 }}>
             <View style={{ flexDirection: 'row', gap: 4 }}>
@@ -146,6 +158,7 @@ export default function AuthScreen({ topInset = 0, initialMode = 'signin', onBac
             <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, fontFamily: ff.reg, color: c('fg') }}>{notice}</Text>
           </View>
         ) : null}
+        {waiting ? <View style={{ alignSelf: 'center' }}><LinkButton onPress={sendAgain} disabled={busy}>Send the link again</LinkButton></View> : null}
         <Button block size="lg" onPress={handleEmail} disabled={busy}>{busy ? 'One moment…' : signup ? 'Create account' : 'Sign in'}</Button>
       </View>
 
