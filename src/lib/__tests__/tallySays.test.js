@@ -32,6 +32,12 @@ describe('what Tally says', () => {
     expect(keys(lines({ available: { unpaidBillsList: [{ name: 'Power', date: '2026-12-28', amount: 84 }] } }))).toEqual(['status-safe']);
   });
 
+  it('asks for bills only from someone who has started and can add them', () => {
+    expect(keys(lines({ has: {} }))).toContain('bills');
+    expect(keys(lines({ has: {}, available: { status: 'new' } }))).not.toContain('bills');
+    expect(keys(lines({ has: {} }, { canWrite: false }))).not.toContain('bills');
+  });
+
   it('asks about today only in the evening, when nothing is logged and it can be', () => {
     const evening = new Date(2026, 11, 24, 18, 0);
     expect(keys(lines({}, { now: evening }))).toContain('today');

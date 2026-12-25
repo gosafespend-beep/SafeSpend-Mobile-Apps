@@ -257,7 +257,7 @@ export default function ProfileScreen({ onReplayTour, onOpenSub }) {
         <SettingRow icon="receipt" label="Import from a bank file" hint="PDF, photo, CSV or Excel" arrow onPress={() => requireWrite('import', () => setFilesOpen(true))} />
         <SettingRow icon="share" label="Export for a spreadsheet" hint="Your income and spending as CSV" arrow onPress={() => runExport(exportTransactionsCSV)} />
         <SettingRow icon="share" label="Save a backup" hint="Everything, as one file" arrow onPress={() => runExport(exportJSON)} />
-        <SettingRow icon="repeat" label="Restore a backup" arrow last onPress={() => setImportOpen(true)} />
+        <SettingRow icon="repeat" label="Restore a backup" arrow last onPress={() => requireWrite('import', () => setImportOpen(true))} />
       </Card>
 
       <SectionHeader title="Help" />
